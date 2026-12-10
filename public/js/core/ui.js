@@ -214,3 +214,7 @@ export function readFile(file) {
     r.readAsDataURL(file);
   });
 }
+
+// The name of the study helper (Lumi by default). The admin can change it; app.js sets it from the server's config.
+export const ai = { name: 'Lumi' };
+export const aiName = () => ai.name;
