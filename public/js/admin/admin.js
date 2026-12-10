@@ -25,7 +25,7 @@ const SECTIONS = [
   { id: 'uploads', label: 'Student uploads', icon: 'upload' },
   { id: 'transfers', label: 'Transfers and levels', icon: 'refresh' },
   { id: 'payments', label: 'Online payments', icon: 'lock' },
-  { id: 'ask', label: 'Ask Altidian', icon: 'spark' },
+  { id: 'ask', label: 'AI helper', icon: 'spark' },
   { id: 'reports', label: 'Reports', icon: 'flag' },
   { id: 'timetable', label: 'Timetable and exams', icon: 'clock' },
   { id: 'notice', label: 'Announcement', icon: 'bell' },
@@ -160,7 +160,7 @@ const views = {
 
       <h3 style="margin:22px 0 10px">Paid resources</h3>
       ${d.paid.length ? html`<div class="tbl-wrap"><table><thead><tr><th>Resource</th><th class="num">Tapped while locked</th><th class="num">Bought alone</th><th class="num">Revenue</th><th class="num">In packs</th></tr></thead><tbody>${d.paid.map((r) => html`<tr><td><b>${r.title}</b><br><span class="tiny muted">${r.course}</span></td><td class="num">${r.tries}</td><td class="num">${r.sold}</td><td class="num">${naira(r.naira)}</td><td class="num">${r.inPacks}</td></tr>`)}</tbody></table></div>
-        <p class="tiny muted" style="margin-top:6px">Online payments only: unlocks you give by hand after a bank transfer are not counted here. Money so far: ${naira(d.money.items)} from single items, ${naira(d.money.packs)} from packs, ${naira(d.money.pass)} from the semester pass, ${naira(d.money.units)} from Ask Altidian units.</p>` : empty('lock', 'No paid resources yet', 'Mark a resource as paid and its taps and sales show here.')}
+        <p class="tiny muted" style="margin-top:6px">Online payments only: unlocks you give by hand after a bank transfer are not counted here. Money so far: ${naira(d.money.items)} from single items, ${naira(d.money.packs)} from packs, ${naira(d.money.pass)} from the semester pass, ${naira(d.money.units)} from AI units.</p>` : empty('lock', 'No paid resources yet', 'Mark a resource as paid and its taps and sales show here.')}
 
       <h3 style="margin:22px 0 10px">By course</h3>
       ${d.courses.length ? html`<div class="tbl-wrap"><table><thead><tr><th>Course</th><th class="num">Resources</th><th class="num">Opens</th><th class="num">Quizzes</th><th class="num">Attempts</th><th class="num">Average score</th></tr></thead><tbody>${d.courses.map((c) => html`<tr><td><b>${c.course}</b></td><td class="num">${c.resources}</td><td class="num">${c.opens}</td><td class="num">${c.quizzes}</td><td class="num">${c.attempts}</td><td class="num">${c.avg === null ? '–' : c.avg + '%'}</td></tr>`)}</tbody></table></div>` : ''}`;
@@ -298,20 +298,22 @@ const views = {
     const k = (ic, n, l, sub) => html`<div class="kpi">${icon(ic, 22)}<b>${n}</b><span>${l}</span>${sub ? html`<div class="tiny muted">${sub}</div>` : ''}</div>`;
     const used = s.capUsd > 0 ? Math.min(100, Math.round((d.spentUsd / s.capUsd) * 100)) : 100;
     const state = !d.keySet ? ['bad', 'Not connected', 'Add ANTHROPIC_API_KEY on Render (Environment) to switch it on. Students do not see the button until then.']
-      : d.killed ? ['bad', 'Switched off on Render', 'AI_ENABLED is 0 on Render. Remove it or set it to 1 to turn Ask Altidian on.']
-      : !s.enabled ? ['bad', 'Switched off here', 'Tick “Ask Altidian is on” below and save to turn it back on.']
+      : d.killed ? ['bad', 'Switched off on Render', 'AI_ENABLED is 0 on Render. Remove it or set it to 1 to turn ' + (s.name || 'Lumi') + ' on.']
+      : !s.enabled ? ['bad', 'Switched off here', 'Tick “' + (s.name || 'Lumi') + ' is on” below and save to turn it back on.']
       : d.restingNow ? ['bad', 'Resting until next month', 'This month’s spending cap has been reached. Raise the cap below if you want it back now.']
       : ['good', 'On', 'Students can ask questions about the notes they open.'];
     const fbRow = (f) => html`<div class="cm"><div class="cm-top"><span class="chip ${f.rating === 'report' ? 'bad' : 'grey'}">${f.rating === 'report' ? 'Reported' : 'Not helpful'}</span><b>${f.title || 'A note'}</b><span class="tiny muted">by ${f.username} · ${ago(f.at)}</span></div>
       <p class="small"><b>Question:</b> ${f.question}</p><details><summary class="small">See the answer</summary><p class="small muted" style="white-space:pre-wrap">${f.answer}</p></details>${f.note ? html`<p class="why">${f.note}</p>` : ''}
       <div class="actions"><button class="btn ghost small" data-action="ask-fb-del" data-id="${f.id}" type="button">Dismiss</button></div></div>`;
-    return html`${head('Ask Altidian', 'The study assistant inside every PDF note. It answers from the pages a student is reading.')}
+    return html`${head('AI helper: ' + (s.name || 'Lumi'), 'The study helper students talk to: in every PDF note, in the AI tab and on voice calls. It answers from the pages a student is reading.')}
       <div class="card" style="max-width:760px;margin-bottom:16px"><span class="chip ${state[0]}">${state[1]}</span> <span class="small muted">${state[2]}</span></div>
+      ${d.lastError ? html`<div class="card" style="max-width:760px;margin-bottom:16px;border-color:var(--bad)"><b>Anthropic reported a problem ${ago(d.lastError.at)}</b><p class="small" style="margin:6px 0">${/credit|billing|balance/i.test(d.lastError.message) ? 'Your Anthropic account has no credit left, so students cannot get answers. Add credits in the Claude Console (Settings → Billing), and this message clears itself after the next successful answer.' : 'Students are not getting answers. Check the key and the model name on Render.'}</p><p class="tiny muted">Anthropic said: ${d.lastError.message}</p></div>` : ''}
       <div class="k-grid">${k('chat', d.questions.toLocaleString('en-NG'), 'Questions this month', d.month)}${k('chart', '$' + d.spentUsd.toFixed(2), 'Spent this month', 'of $' + s.capUsd + ' cap (' + used + '%)')}${k('users', d.today.students, 'Students today', d.today.questions + ' questions')}${k('thumbup', d.feedback.up, 'Thumbs up', d.feedback.down + ' down · ' + d.feedback.report + ' reported')}</div>
       <div class="card" style="max-width:760px;margin:16px 0"><h3 style="margin-bottom:4px">Settings</h3><p class="muted small" style="margin-bottom:12px">Changes work straight away. Model: <b>${d.model}</b>. Anthropic’s own billing page shows the real bill; trust it over the estimate here.</p>
         <div class="msg alert bad" hidden role="alert"></div>
         <form data-submit="ask-save" novalidate>
-          <label class="check" style="margin-bottom:12px"><input type="checkbox" name="enabled" ${s.enabled ? raw('checked') : ''}> Ask Altidian is on</label>
+          <label class="check" style="margin-bottom:12px"><input type="checkbox" name="enabled" ${s.enabled ? raw('checked') : ''}> ${s.name || 'Lumi'} is on</label>
+          <label class="field"><span>Name of the study helper</span><input name="name" maxlength="20" value="${s.name || 'Lumi'}" autocomplete="off"><small>Students see this name in the AI tab, on voice calls and on the button inside notes. 2 to 20 letters or numbers. Changes work straight away.</small></label>
           <div class="grid2"><label class="field"><span>Questions a day: students with a semester pass</span><input name="passDaily" type="number" inputmode="numeric" min="1" max="200" value="${s.passDaily}"></label>
           <label class="field"><span>Questions a day: students who bought a note or pack</span><input name="buyerDaily" type="number" inputmode="numeric" min="0" max="200" value="${s.buyerDaily}"><small>Anyone who has bought any paid item, but has no semester pass.</small></label>
           <label class="field"><span>Free questions a day: everyone else</span><input name="freeDaily" type="number" inputmode="numeric" min="0" max="50" value="${s.freeDaily}"><small>0 means only pass holders can ask. A few free questions is a taste that sells the pass.</small></label></div>
@@ -956,7 +958,7 @@ const submits = {
   },
 
   async 'ask-save'(form) {
-    await busy(form, async () => { await api('PUT', '/api/admin/ai', { enabled: chk(form, 'enabled'), passDaily: Number(val(form, 'passDaily')), buyerDaily: Number(val(form, 'buyerDaily')), freeDaily: Number(val(form, 'freeDaily')), capUsd: Number(val(form, 'capUsd')), paidNotes: chk(form, 'paidNotes') }); toast('Saved.'); reload(); });
+    await busy(form, async () => { await api('PUT', '/api/admin/ai', { enabled: chk(form, 'enabled'), name: val(form, 'name'), passDaily: Number(val(form, 'passDaily')), buyerDaily: Number(val(form, 'buyerDaily')), freeDaily: Number(val(form, 'freeDaily')), capUsd: Number(val(form, 'capUsd')), paidNotes: chk(form, 'paidNotes') }); toast('Saved.'); reload(); });
   },
   async 'units-save'(form) {
     const packs = []; for (let n = 0; n < 6; n++) { if (!form.querySelector('[name=name' + n + ']')) break; packs.push({ id: val(form, 'id' + n), name: val(form, 'name' + n), units: Number(val(form, 'units' + n)), price: Number(val(form, 'price' + n)) }); }
