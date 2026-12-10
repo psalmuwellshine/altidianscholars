@@ -2,7 +2,7 @@
 /* Ask Altidian: students ask a question about the note they are reading. The student's phone reads the page text
    (the viewer already has the PDF open); the server checks the student, the file, the daily limit and the monthly
    spending cap, then asks Claude. Students with a semester pass get more questions a day; everyone else gets a few
-   free ones (the admin sets both numbers in Admin -> Ask Altidian). */
+   free ones (the admin sets both numbers in Admin -> AI helper). */
 const H = require('../lib/helpers');
 const D = require('../lib/domain');
 const AI = require('../lib/ai');
@@ -45,7 +45,7 @@ module.exports = function registerAi({ route, store, send, userOf }) {
   }
   async function charge(S, u, limit) {
     if (await AI.reserve(store, u.id, limit)) return 'daily';
-    if (await Units.spend(store, u.id, 1, 'Ask Altidian')) return 'unit';
+    if (await Units.spend(store, u.id, 1, 'AI question')) return 'unit';
     return '';
   }
   const uncharge = (how, uid) => (how === 'unit' ? Units.credit(store, uid, 1, 'Returned: the question did not run') : AI.refund(store, uid));
@@ -56,7 +56,7 @@ module.exports = function registerAi({ route, store, send, userOf }) {
     const r = await room(S, u); const base = Object.assign(r, { packs: await Units.packs(store) });
     if (!S.enabled) return send(res, 200, Object.assign(base, { state: 'off' }));
     if (ctx.query.get('file') && await fileCheck(S, u, H.str(ctx.query.get('file') || '', 40))) return send(res, 200, Object.assign(base, { state: 'off' }));
-    if ((await AI.monthSpend(store)).cost >= S.capUsd) return send(res, 200, Object.assign(base, { state: 'resting', message: 'Ask Altidian is resting until next month. Please check back soon.' }));
+    if ((await AI.monthSpend(store)).cost >= S.capUsd) return send(res, 200, Object.assign(base, { state: 'resting', message: '' + S.name + ' is resting until next month. Please check back soon.' }));
     if (r.left > 0) return send(res, 200, Object.assign(base, { state: 'ready' }));
     send(res, 200, Object.assign(base, r.plan !== 'pass' ? { state: 'upsell' } : { state: 'limit', message: 'You have used your ' + r.limit + ' questions for today. They come back tomorrow, or you can get units to keep going.' }));
   });
@@ -65,13 +65,13 @@ module.exports = function registerAi({ route, store, send, userOf }) {
     const u = await need(req);
     if (busy(u.id, 'ask', 15, 10 * 60 * 1000)) throw new HttpError(429, 'You are asking very fast. Please wait a few minutes and try again.');
     const S = await AI.settings(store); const b = ctx.body || {};
-    if (!S.enabled) throw new HttpError(403, 'Ask Altidian is not switched on yet.');
-    if (await fileCheck(S, u, H.str(b.file, 40))) throw new HttpError(403, 'Ask Altidian is not available for this file.');
-    if ((await AI.monthSpend(store)).cost >= S.capUsd) throw new HttpError(503, 'Ask Altidian is resting until next month. Please check back soon.');
+    if (!S.enabled) throw new HttpError(403, '' + S.name + ' is not switched on yet.');
+    if (await fileCheck(S, u, H.str(b.file, 40))) throw new HttpError(403, '' + S.name + ' is not available for this file.');
+    if ((await AI.monthSpend(store)).cost >= S.capUsd) throw new HttpError(503, '' + S.name + ' is resting until next month. Please check back soon.');
     const question = clean(b.question, 500);
     if (question.length < 3) throw new HttpError(400, 'Type your question first.');
     const context = clean(typeof b.context === 'string' ? b.context.slice(0, 60000) : '', 30000);
-    if (context.length < 40) throw new HttpError(400, 'This file has no readable text (it may be scanned pictures), so Ask Altidian cannot read it.');
+    if (context.length < 40) throw new HttpError(400, 'This file has no readable text (it may be scanned pictures), so ' + S.name + ' cannot read it.');
     const title = clean(b.title, 150);
     const history = (Array.isArray(b.history) ? b.history : []).slice(-3).filter((h) => h && typeof h.q === 'string' && typeof h.a === 'string');
 
@@ -86,14 +86,15 @@ module.exports = function registerAi({ route, store, send, userOf }) {
     const how = await charge(S, u, limit);
     if (!how) return send(res, 429, noRoom(await room(S, u)));
     try {
-      const out = await AI.complete({ system: AI.SYSTEM, messages, maxTokens: 700 });
-      await AI.record(store, out.usage);
+      const out = await AI.complete({ system: AI.named(AI.SYSTEM, S.name), messages, maxTokens: 700 });
+      await AI.record(store, out.usage); await AI.clearError(store);
       send(res, 200, Object.assign({ answer: out.text }, await room(S, u)));
     } catch (e) {
       await uncharge(how, u.id);
       if (e instanceof AI.AiError) {
-        if (e.kind === 'busy') throw new HttpError(503, 'Ask Altidian is busy right now. Please try again in a minute.');
-        throw new HttpError(503, 'Ask Altidian is not available right now. Please try again later.'); // the real reason is in the server log
+        await AI.noteError(store, e);
+        if (e.kind === 'busy') throw new HttpError(503, '' + S.name + ' is busy right now. Please try again in a minute.');
+        throw new HttpError(503, '' + S.name + ' is not available right now. Please try again later.'); // the real reason is in the server log
       }
       throw e;
     }
@@ -106,15 +107,15 @@ module.exports = function registerAi({ route, store, send, userOf }) {
     if (!words.length) return [];
     const mats = (await store.list('materials')).filter((m) => !m.hidden && m.status !== 'pending');
     return mats.map((m) => { const hay = (m.title + ' ' + (m.course || '')).toLowerCase(); return { m, n: words.filter((w) => hay.includes(w)).length }; })
-      .filter((x) => x.n >= Math.min(2, words.length)).sort((a, b) => b.n - a.n).slice(0, 3)
+      .filter((x) => x.n >= Math.min(2, words.length)).sort((a, b) => b.n - a.n).slice(0, 1)
       .map((x) => ({ id: x.m.id, title: x.m.title, course: x.m.course || '', paid: !!x.m.paid }));
   }
   route('POST', '/api/ai/tutor', { limit: ['aitutor', 300, 10 * 60 * 1000] }, async (req, res, ctx) => {
     const u = await need(req);
     if (busy(u.id, 'tutor', 20, 10 * 60 * 1000)) throw new HttpError(429, 'You are asking very fast. Please wait a few minutes and try again.');
     const S = await AI.settings(store); const b = ctx.body || {};
-    if (!S.enabled) throw new HttpError(403, 'Ask Altidian is not switched on yet.');
-    if ((await AI.monthSpend(store)).cost >= S.capUsd) throw new HttpError(503, 'Ask Altidian is resting until next month. Please check back soon.');
+    if (!S.enabled) throw new HttpError(403, '' + S.name + ' is not switched on yet.');
+    if ((await AI.monthSpend(store)).cost >= S.capUsd) throw new HttpError(503, '' + S.name + ' is resting until next month. Please check back soon.');
     const message = clean(b.message, 600);
     if (message.length < 2) throw new HttpError(400, 'Type your question or topic first.');
     const mode = b.mode === 'teach' ? 'teach' : b.mode === 'call' ? 'call' : 'ask'; const topic = clean(b.topic, 120); const course = clean(b.course, 24);
@@ -122,7 +123,7 @@ module.exports = function registerAi({ route, store, send, userOf }) {
     const messages = [];
     history.forEach((h) => { messages.push({ role: 'user', content: clean(h.q, 600) }); messages.push({ role: 'assistant', content: clean(h.a, 2000) || '...' }); });
     messages.push({ role: 'user', content: mode === 'teach' && !history.length ? 'Teach me: ' + message : message });
-    const system = AI.TUTOR + '\nMode: ' + (mode === 'teach' ? 'TEACH (lead the lesson step by step)' : mode === 'call' ? 'CALL (spoken conversation, teach by voice)' : 'ASK (answer the question, then offer to go deeper)') + '.'
+    const system = AI.named(AI.TUTOR, S.name) + '\nMode: ' + (mode === 'teach' ? 'TEACH (lead the lesson step by step)' : mode === 'call' ? 'CALL (spoken conversation, teach by voice)' : 'ASK (answer the question, then offer to go deeper)') + '.'
       + (topic ? '\nThe student is studying: ' + topic + (course ? ' (' + course + ')' : '') + '.' : '');
     const p = plan(u); const limit = limitFor(S, p);
     // A voice call is paid for with units only. Everything else uses the free daily turns first.
@@ -131,20 +132,21 @@ module.exports = function registerAi({ route, store, send, userOf }) {
       const call = await Units.callSettings(store); paid = call.callCost;
       if (!call.callOn) throw new HttpError(403, 'Voice calls are switched off for now.');
       if (await Units.spend(store, u.id, paid, 'Voice call')) how = 'call';
-      else { const r = await room(S, u); return send(res, 429, Object.assign({}, r, { error: 'A voice call uses ' + paid + ' unit' + (paid === 1 ? '' : 's') + ' for each reply, and you have ' + r.units + '. Get units to talk to Ask Altidian.', reason: 'units' })); }
+      else { const r = await room(S, u); return send(res, 429, Object.assign({}, r, { error: 'A voice call uses ' + paid + ' unit' + (paid === 1 ? '' : 's') + ' for each reply, and you have ' + r.units + '. Get units to talk to ' + S.name + '.', reason: 'units' })); }
     } else {
       how = await charge(S, u, limit);
       if (!how) return send(res, 429, noRoom(await room(S, u)));
     }
     try {
       const out = await AI.complete({ system, messages, maxTokens: mode === 'call' ? 320 : 800 });
-      await AI.record(store, out.usage);
+      await AI.record(store, out.usage); await AI.clearError(store);
       send(res, 200, Object.assign({ answer: out.text, related: history.length || mode === 'call' ? [] : await related(topic + ' ' + message) }, await room(S, u)));
     } catch (e) {
       await uncharge(how, u.id);
       if (e instanceof AI.AiError) {
-        if (e.kind === 'busy') throw new HttpError(503, 'Ask Altidian is busy right now. Please try again in a minute.');
-        throw new HttpError(503, 'Ask Altidian is not available right now. Please try again later.');
+        await AI.noteError(store, e);
+        if (e.kind === 'busy') throw new HttpError(503, '' + S.name + ' is busy right now. Please try again in a minute.');
+        throw new HttpError(503, '' + S.name + ' is not available right now. Please try again later.');
       }
       throw e;
     }
@@ -166,8 +168,8 @@ module.exports = function registerAi({ route, store, send, userOf }) {
     const S = await AI.settings(store); const m = await AI.monthSpend(store); const day = (await store.get('stats', AI.dayId())) || {};
     const users = day.users || {}; const fb = await AI.feedbackList(store);
     send(res, 200, {
-      settings: { enabled: S.adminOn, passDaily: S.passDaily, buyerDaily: S.buyerDaily, freeDaily: S.freeDaily, capUsd: S.capUsd, paidNotes: S.paidNotes },
-      keySet: S.keySet, killed: S.killed, running: S.enabled, model: AI.cfg().model,
+      settings: { name: S.name, enabled: S.adminOn, passDaily: S.passDaily, buyerDaily: S.buyerDaily, freeDaily: S.freeDaily, capUsd: S.capUsd, paidNotes: S.paidNotes },
+      keySet: S.keySet, killed: S.killed, lastError: await AI.lastError(store), running: S.enabled, model: AI.cfg().model,
       month: AI.monthId().slice(9), questions: m.calls || 0, tokensIn: m.tokensIn || 0, tokensOut: m.tokensOut || 0,
       spentUsd: Math.round((m.cost || 0) * 10000) / 10000, restingNow: (m.cost || 0) >= S.capUsd,
       today: { students: Object.keys(users).length, questions: Object.values(users).reduce((a, n) => a + n, 0) },

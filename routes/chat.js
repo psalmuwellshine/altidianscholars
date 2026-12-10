@@ -149,6 +149,39 @@ module.exports = function registerChat({ route, store, send, userOf, push }) {
     send(res, 200, { ok: true, message: out });
   });
 
+  // Share one quiz question into a room or a personal chat so classmates can talk about it.
+  // The card carries the question and its options only; the answer is fetched separately (and checked for access) when someone asks.
+  route('POST', '/api/chat/share-question', { limit: ['chatq', 60, 10 * 60 * 1000] }, async (req, res, ctx) => {
+    const { user, room, other } = await gate(req, ctx.body.room);
+    if (user.chatMuted) throw new HttpError(403, 'An admin has muted you in chat.');
+    if (room.readOnly) throw new HttpError(403, 'Only admins can post in this room.');
+    if (other) { const why = dmBlock(user, other); if (why) throw new HttpError(403, why); }
+    const quiz = await store.get('quizzes', H.str(ctx.body.quizId, 40)); const qi = Number(ctx.body.qi);
+    if (!quiz || quiz.hidden || !Number.isInteger(qi) || qi < 0 || qi >= (quiz.questions || []).length) throw new HttpError(404, 'That question was not found.');
+    if (!D.hasAccess(user, quiz)) throw new HttpError(403, 'This quiz is locked.');
+    const qq = quiz.questions[qi]; const note = chat.cleanText(ctx.body.note || '').slice(0, 300);
+    const question = { quizId: quiz.id, qi, n: qi + 1, title: clean(quiz.title, 120), course: clean(quiz.course || '', 20), q: clean(qq.q, 600), o: (qq.o || []).slice(0, 6).map((x) => clean(x, 240)) };
+    const text = ('Question from "' + question.title + '": ' + question.q).slice(0, 400) + (note ? '\n' + note : '');
+    chat.checkRate(user.id, text);
+    const msg = { id: newId(), uid: user.id, text, at: Date.now(), question };
+    await chat.post(room.id, msg);
+    const out = C.clientMsg(msg, new Map([[user.id, user]]));
+    chat.broadcast(room.id, 'message', out);
+    if (other && push && chat.online(room.id) < 2) {
+      Promise.resolve(push.notify({ audience: { uid: other.id }, type: 'messages', title: user.username, body: 'Sent you a question: ' + question.q.slice(0, 80), url: '/#/chat/dm/' + user.id })).catch(() => {});
+    }
+    send(res, 200, { ok: true, message: out });
+  });
+  // The answer for a shared question, for a student who may open that quiz.
+  route('GET', '/api/chat/question-answer', { limit: ['chatqa', 300, 10 * 60 * 1000] }, async (req, res, ctx) => {
+    const user = await userOf(req); if (!user) throw new HttpError(401, 'Please log in first.');
+    const quiz = await store.get('quizzes', H.str(ctx.query.get('quiz') || '', 40)); const qi = Number(ctx.query.get('qi'));
+    if (!quiz || quiz.hidden || !Number.isInteger(qi) || qi < 0 || qi >= (quiz.questions || []).length) throw new HttpError(404, 'That question was not found.');
+    if (!D.hasAccess(user, quiz)) throw new HttpError(403, 'This quiz is locked. Unlock it to see the answer.');
+    const qq = quiz.questions[qi];
+    send(res, 200, { ok: true, answer: qq.o[qq.a], index: qq.a, why: qq.e || '' });
+  });
+
   // One reaction per student per message; tapping the same emoji again removes it.
   route('POST', '/api/chat/react', { limit: ['chatreact', 400, 10 * 60 * 1000] }, async (req, res, ctx) => {
     const { user, room, other } = await gate(req, ctx.body.room);
