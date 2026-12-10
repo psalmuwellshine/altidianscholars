@@ -1,5 +1,5 @@
 /* Altidian student site: shell, state, router. Pages live in /js/pages. */
-import { html, raw, mount, icon, api, toast, initTheme, toggleTheme, initial, avatar, ApiError, siteOrigin } from './core/ui.js';
+import { html, raw, mount, icon, api, toast, initTheme, toggleTheme, initial, avatar, ApiError, siteOrigin, ai } from './core/ui.js';
 import * as home from './pages/home.js';
 import * as library from './pages/library.js';
 import * as quizzes from './pages/quizzes.js';
@@ -24,6 +24,7 @@ import { saveSnapshot, loadSnapshot } from './core/offline.js';
 import * as push from './core/push.js';
 import * as idle from './core/idle.js';
 import * as more from './pages/more.js';
+import * as discuss from './pages/discuss.js';
 import * as channels from './pages/channels.js';
 import { paid } from './pages/paid.js';
 import * as scan from './pages/scan.js';
@@ -32,6 +33,7 @@ import * as verify from './pages/verify.js';
 import { sponsorActions } from './pages/shared.js';
 import { watchOpens } from './core/track.js';
 
+function setAi() { try { const n = S.state && S.state.config && S.state.config.aiName; if (n) ai.name = n; } catch (e) { /* keep the default name */ } }
 initTheme();
 watchOpens();
 
@@ -48,11 +50,11 @@ try {
 let lastUid = '';
 export async function load() {
   try {
-    S.state = await api('GET', '/api/state?device=' + encodeURIComponent(S.device));
+    S.state = await api('GET', '/api/state?device=' + encodeURIComponent(S.device)); setAi();
     // No activity for 20 minutes (even if the tab stayed open): log out and ask for a fresh login.
     if (S.state.user && idle.expired()) {
       try { await api('POST', '/api/logout'); } catch (e) { /* the session cookie is cleared next time */ }
-      S.state = await api('GET', '/api/state?device=' + encodeURIComponent(S.device)); S.cutOff = true;
+      S.state = await api('GET', '/api/state?device=' + encodeURIComponent(S.device)); setAi(); S.cutOff = true;
     }
     S.offline = false;
     saveSnapshot(S.state);
@@ -60,7 +62,7 @@ export async function load() {
     // No connection: open with the last copy of the data, so saved notes and the timetable still work.
     const snap = e.status === 0 ? loadSnapshot() : null;
     if (!snap) throw e;
-    S.state = snap; S.offline = true;
+    S.state = snap; S.offline = true; setAi();
     if (idle.expired()) { S.state = Object.assign({}, snap, { user: null, me: null, notice: null }); S.cutOff = true; }
   }
   S.profile = null;
@@ -85,7 +87,7 @@ const PAGES = [
 ];
 const visiblePages = () => PAGES.filter((p) => p.id === 'chat' ? !!(S.state && S.state.config.chatEnabled) : p.id === 'ask' ? !!(S.state && S.state.config.aiOn) : true);
 const ctxApi = { S, load, user, config, go, renderView: () => route() };
-const modules = [reviewPg, home, library, quizzes, board, events, election, account, viewer, pay, chat, timetable, share, pushask, saved, rep, notify, cgpa, report, more, channels, scan, campus, verify];
+const modules = [reviewPg, home, library, quizzes, board, events, election, account, viewer, pay, chat, timetable, share, pushask, saved, rep, notify, cgpa, report, more, discuss, channels, scan, campus, verify];
 const actions = Object.assign({}, ...modules.map((m) => m.actions || {}), sponsorActions);
 
 /* ---------- chrome (header, notice, tabs, footer) ---------- */
