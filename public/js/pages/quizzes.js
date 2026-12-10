@@ -1,5 +1,6 @@
 import { html, mount, icon, api, toast, pct, esc, dialog, siteOrigin, ago } from '../core/ui.js';
 import { reportButton } from './report.js';
+import { discussButton } from './discuss.js';
 import { canSpeak, speak, stop as stopSpeech, speechState, nextRate, rateLabel, noVoiceHelp } from '../core/speech.js';
 import { markBtn, weakCard } from './more.js';
 import { quizCard, emptyState, scopeBar, inScope, currentScope, scopeState } from './shared.js';
@@ -165,7 +166,7 @@ function screen() {
     })}</div>
     ${locked && q.e ? html`<div class="expl"><b>Why: </b>${q.e}</div>` : ''}
     <div class="row between" style="margin-top:18px">
-      <span>${markBtn('q', quiz.id, qi)} ${reportButton('question', quiz.id, qi)}</span>
+      <span>${markBtn('q', quiz.id, qi)} ${reportButton('question', quiz.id, qi)} ${(locked && !exam) ? discussButton(quiz.id, qi) : ''}</span>
       <span class="row gap-s">${exam && run.i > 0 ? html`<button class="btn ghost" data-action="qz-prev" type="button">Back</button>` : ''}
       ${(exam || locked) ? html`<button class="btn primary" data-action="qz-next" type="button">${last ? (exam ? 'Submit exam' : 'Finish') : 'Next question'} ${icon('arrow', 17)}</button>` : ''}</span></div>
     ${exam ? html`${navigator()}<div style="margin-top:14px;text-align:center"><button class="btn gold" data-action="qz-submit" type="button">Submit exam</button></div>` : ''}`;
@@ -217,7 +218,7 @@ function reviewHtml() {
       <p class="small"><b>Your answer:</b> ${a === null || a === undefined ? '— skipped' : q.o[a]}</p>
       ${ok ? '' : html`<p class="small"><b>Correct answer:</b> ${q.o[q.a]}</p>`}
       ${q.e ? html`<p class="small muted" style="margin-top:6px">${q.e}</p>` : ''}
-      <p style="margin-top:8px">${markBtn('q', quiz.id, i)} ${reportButton('question', quiz.id, i)}</p></div>`;
+      <p style="margin-top:8px">${markBtn('q', quiz.id, i)} ${reportButton('question', quiz.id, i)} ${discussButton(quiz.id, i)}</p></div>`;
   })}`;
 }
 /* ---- reading aloud ---- */

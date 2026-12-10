@@ -1,6 +1,7 @@
 /* Chat rooms: a list of rooms the student may enter, and a live conversation. */
 import { html, raw, esc, icon, api, toast, avatar, ago, confirmBox, debounce } from '../core/ui.js';
 import { emptyState, hasPlace } from './shared.js';
+import { questionCard } from './discuss.js';
 
 let es = null; let poll = null; let listTimer = null; let cur = null; // cur = the open conversation
 let rooms = []; let me = ''; let dms = []; let dmEnabled = true; let dmOff = false;
@@ -57,7 +58,7 @@ function msgHtml(m, prev) {
       ${mine ? '' : (grouped ? html`<span class="av-gap"></span>` : avLink)}
       <div class="mb">
         ${grouped ? '' : html`<div class="mh"><b>${mine ? 'You' : m.name}</b>${m.admin ? html`<span class="chip gold-tag">Admin</span>` : ''}<time>${hhmm(m.at)}</time></div>`}
-        <div class="bubble" data-action="chat-menu" data-id="${m.id}">${m.reply ? html`<button type="button" class="quote" data-action="chat-jump" data-id="${m.reply.id}"><b>${m.reply.uid === me ? 'You' : m.reply.name}</b><span>${m.reply.text}</span></button>` : ''}${linkify(m.text)}</div>
+        <div class="bubble${m.question ? ' has-q' : ''}" data-action="chat-menu" data-id="${m.id}">${m.reply ? html`<button type="button" class="quote" data-action="chat-jump" data-id="${m.reply.id}"><b>${m.reply.uid === me ? 'You' : m.reply.name}</b><span>${m.reply.text}</span></button>` : ''}${m.question ? questionCard(m) : linkify(m.text)}</div>
         <div class="rx-wrap">${rxHtml(m)}</div>
         <div class="macts">${grouped ? html`<time>${hhmm(m.at)}</time>` : ''}<button type="button" data-action="chat-reply" data-id="${m.id}">Reply</button>${mine ? html`<button type="button" data-action="chat-del" data-id="${m.id}">Delete</button>` : (m.admin ? '' : html`<button type="button" data-action="chat-report" data-id="${m.id}">Report</button>`)}</div>
       </div></div>`;
@@ -233,7 +234,7 @@ export const actions = {
   },
   // Tap a message: reactions, reply, copy, and delete or report.
   'chat-menu'(el, ev) {
-    if (ev.target.closest('a, .quote') || !cur) return;
+    if (ev.target.closest('a, .quote, .qcard button') || !cur) return;
     const m = byId.get(el.dataset.id); if (!m) return;
     closeMenu();
     const mine = m.uid === me; const canPost = cur.data.canPost;

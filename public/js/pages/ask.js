@@ -1,7 +1,7 @@
 /* Ask Altidian: a study assistant inside the PDF viewer.
    The viewer already has the PDF open, so the text of the pages on screen is read here, on the student's phone, and sent
    with the question. The server decides who may ask (semester pass, free daily questions, spending cap) and talks to Claude. */
-import { icon, toast } from '../core/ui.js';
+import { icon, toast, aiName } from '../core/ui.js';
 import { passOn } from './pay.js';
 
 const naira = (n) => '₦' + Number(n || 0).toLocaleString('en-NG');
@@ -64,8 +64,8 @@ export function addAsk({ root, body, pdf, m, S, close }) { // S = the app's stat
   const config = () => (S && S.state && S.state.config) || {};
   const me = () => (S && S.state && S.state.user) || null;
 
-  const fab = el('button', 'ask-fab'); fab.type = 'button'; fab.hidden = true; fab.setAttribute('aria-label', 'Ask Altidian about this note');
-  fab.innerHTML = icon('spark', 18).toString(); fab.appendChild(el('span', '', 'Ask Altidian'));
+  const fab = el('button', 'ask-fab'); fab.type = 'button'; fab.hidden = true; fab.setAttribute('aria-label', 'Ask ' + aiName() + ' about this note');
+  fab.innerHTML = icon('spark', 18).toString(); fab.appendChild(el('span', '', '' + aiName() + ''));
   root.appendChild(fab);
 
   /* ---- read the pages around the one on screen ---- */
@@ -97,10 +97,10 @@ export function addAsk({ root, body, pdf, m, S, close }) { // S = the app's stat
 
   /* ---- the sheet ---- */
   function build() {
-    const sheet = el('div', 'ask-sheet'); sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', 'Ask Altidian');
-    sheet.innerHTML = '<div class="ask-grab"></div><div class="ask-head"><img src="/logo.png" alt="" width="26" height="30"><div class="ask-title"><b>Ask Altidian</b><span class="ask-scope"></span></div><span class="ask-left"></span><button type="button" class="ask-x" aria-label="Hide">' + icon('x', 18) + '</button></div>'
+    const sheet = el('div', 'ask-sheet'); sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', '' + aiName() + '');
+    sheet.innerHTML = '<div class="ask-grab"></div><div class="ask-head"><img src="/logo.png" alt="" width="26" height="30"><div class="ask-title"><b>' + aiName() + '</b><span class="ask-scope"></span></div><span class="ask-left"></span><button type="button" class="ask-x" aria-label="Hide">' + icon('x', 18) + '</button></div>'
       + '<div class="ask-modes" role="group" aria-label="What to read"><button type="button" data-mode="page">This page</button><button type="button" data-mode="near" class="on">Nearby pages</button></div>'
-      + '<div class="ask-log" aria-live="polite"></div><div class="ask-foot"></div><div class="ask-note">AI can make mistakes. Check important facts with your lecturer or textbook. Your question and the page text are sent to Anthropic to get an answer.</div>';
+      + '<div class="ask-log" aria-live="polite"></div><div class="ask-foot"></div><div class="ask-note">AI can make mistakes, so check facts. Your question and the page text are sent to Anthropic.</div>';
     root.appendChild(sheet); st.sheet = sheet;
     st.log = sheet.querySelector('.ask-log'); st.foot = sheet.querySelector('.ask-foot'); st.scope = sheet.querySelector('.ask-scope'); st.left = sheet.querySelector('.ask-left');
     sheet.querySelector('.ask-x').addEventListener('click', hide);
@@ -164,17 +164,17 @@ export function addAsk({ root, body, pdf, m, S, close }) { // S = the app's stat
     const i = st.info || {}; st.foot.textContent = '';
     if (i.state === 'upsell' || i.state === 'limit' || i.state === 'resting') {
       const box = el('div', 'ask-upsell');
-      if (i.state === 'resting') { box.appendChild(el('b', '', 'Ask Altidian is resting')); box.appendChild(el('p', '', i.message || 'It is resting until next month. Please check back soon.')); }
+      if (i.state === 'resting') { box.appendChild(el('b', '', '' + aiName() + ' is resting')); box.appendChild(el('p', '', i.message || 'It is resting until next month. Please check back soon.')); }
       else if (i.state === 'limit') { box.appendChild(el('b', '', 'That is all for today')); box.appendChild(el('p', '', i.message || 'Your questions come back tomorrow.')); }
       else {
         const price = passOn(config(), me());
         const buyer = i.plan === 'buyer'; const upto = i.buyerLimit || 5;
-        box.appendChild(el('b', '', buyer ? 'That is all for today' : i.limit > 0 ? 'You have used today’s free questions' : 'Ask Altidian is for students with a paid note or pass'));
+        box.appendChild(el('b', '', buyer ? 'That is all for today' : i.limit > 0 ? 'You have used today’s free questions' : '' + aiName() + ' is for students with a paid note or pass'));
         if (price) {
-          box.appendChild(el('p', '', 'The semester pass unlocks every paid note and quiz, and gives you up to ' + (i.passLimit || 10) + ' Ask Altidian questions every day.'));
+          box.appendChild(el('p', '', 'The semester pass unlocks every paid note and quiz, and gives you up to ' + (i.passLimit || 10) + ' ' + aiName() + ' questions every day.'));
           const b = el('button', 'btn gold block', 'Get the semester pass · ' + naira(price)); b.type = 'button'; b.addEventListener('click', getPass); box.appendChild(b);
         } else if (!buyer) {
-          box.appendChild(el('p', '', 'Buy any paid note or pack and you get up to ' + upto + ' Ask Altidian questions every day.' + (i.limit > 0 ? ' Your free questions come back tomorrow.' : '')));
+          box.appendChild(el('p', '', 'Buy any paid note or pack and you get up to ' + upto + ' ' + aiName() + ' questions every day.' + (i.limit > 0 ? ' Your free questions come back tomorrow.' : '')));
           const b = el('button', 'btn gold block', 'See paid notes and packs'); b.type = 'button'; b.addEventListener('click', () => { close(); setTimeout(() => { location.hash = '#/library'; }, 300); }); box.appendChild(b);
         } else box.appendChild(el('p', '', 'Your questions come back tomorrow.'));
       }
@@ -201,7 +201,7 @@ export function addAsk({ root, body, pdf, m, S, close }) { // S = the app's stat
     const wait = el('div', 'ask-ans'); const dots = el('div', 'ask-msg a ask-dots'); dots.innerHTML = '<i></i><i></i><i></i>'; wait.appendChild(dots); st.log.appendChild(wait); scroll();
     try {
       const ctx = await gather();
-      if (ctx.text.length < 40) throw Object.assign(new Error('This PDF is made of scanned pictures, so Ask Altidian cannot read it.'), { status: 0 });
+      if (ctx.text.length < 40) throw Object.assign(new Error('This PDF is made of scanned pictures, so ' + aiName() + ' cannot read it.'), { status: 0 });
       st.scope.textContent = 'Reading ' + label(ctx.pages);
       const out = await call('POST', '/api/ai/ask', { file: m.fileId, title: m.title, question: q, context: ctx.text, history: st.history.slice(-3) });
       wait.remove(); answerBubble(out.answer, q);
