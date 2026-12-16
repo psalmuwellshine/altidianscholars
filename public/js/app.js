@@ -33,7 +33,7 @@ import * as verify from './pages/verify.js';
 import { sponsorActions } from './pages/shared.js';
 import { watchOpens } from './core/track.js';
 
-function setAi() { try { const n = S.state && S.state.config && S.state.config.aiName; if (n) ai.name = n; } catch (e) { /* keep the default name */ } }
+function setAi() { try { const c = S.state && S.state.config; if (c && c.aiName) ai.name = c.aiName; if (c && c.aiVendor) ai.vendor = c.aiVendor; } catch (e) { /* keep the default name */ } }
 initTheme();
 watchOpens();
 
