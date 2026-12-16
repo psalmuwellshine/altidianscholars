@@ -273,10 +273,10 @@ Students reading a PDF note get an **Ask Altidian** button. They type a question
 
 **Set up**
 1. Create an account at console.anthropic.com, add a small amount of credit (for example $10) and make an API key.
-2. In Render, add `ANTHROPIC_API_KEY` with that key. Never put it in the code or a chat. With no key, the button never appears.
+2. In Render, add `ANTHROPIC_API_KEY` with that key (for Claude) and/or `GEMINI_API_KEY` (for Google Gemini, free keys come from Google AI Studio). Never put a key in the code or a chat. With no key for the chosen provider, the button never appears. In **Admin → AI helper → Which AI answers** you pick Claude or Gemini; Claude is the default. Lumi starts switched off until you tick "Lumi is on".
 3. Log in as admin, open **Ask Altidian**, check the daily limits and the monthly cap (default $10; the feature rests by itself when the month's spend reaches it and returns next month). Changes work straight away.
-4. Optional: `AI_MODEL` (default `claude-haiku-5-5`, the cheapest), `AI_ENABLED=0` to switch it off at once, `AI_PRICE_IN` / `AI_PRICE_OUT` (USD per million tokens, only if you change the model). `AI_DAILY_LIMIT`, `AI_FREE_DAILY`, `AI_MONTHLY_CAP_USD` and `AI_PAID_NOTES=0` are still read as starting values.
+4. Optional: `GEMINI_MODEL` (default `gemini-3.5-flash-lite`; its free limit was about 500 questions a day), `GEMINI_FALLBACK_MODEL` (default `gemini-3.8-flash`, used when the first model's free limit is reached; empty turns it off), `GEMINI_PRICE_IN` / `GEMINI_PRICE_OUT` (USD per million tokens, default 0.30 / 2.50), `AI_MODEL` (default `claude-haiku-5-5`, the cheapest), `AI_ENABLED=0` to switch it off at once, `AI_PRICE_IN` / `AI_PRICE_OUT` (USD per million tokens, only if you change the model). `AI_DAILY_LIMIT`, `AI_FREE_DAILY`, `AI_MONTHLY_CAP_USD` and `AI_PAID_NOTES=0` are still read as starting values.
 
-Anthropic's console shows the real bill; trust it over the estimate on the admin page. Question text and the note's page text are sent to Anthropic to get an answer; the sheet says so.
+Anthropic's console shows the real bill; trust it over the estimate on the admin page. Question text and the note's page text are sent to the chosen company (Anthropic or Google) to get an answer; the sheet names it. On Google's free tier, Google may use that content to improve its products; turning on billing in Google AI Studio stops that.
 
 **Files:** `lib/ai.js` (the Claude call, counters, settings), `routes/ai.js` (rules and limits), `public/js/pages/ask.js` (the button and sheet, inside the viewer code). Run `node scripts/build.js` after changing it.

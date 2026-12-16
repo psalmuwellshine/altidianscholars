@@ -15,5 +15,7 @@ services:
       - key: SESSION_SECRET
         generateValue: true
       - key: ANTHROPIC_API_KEY
-        sync: false # Ask Altidian (optional). Create it at console.anthropic.com; leave empty to keep the feature off. Limits and the monthly cap are set on the admin Ask Altidian page
+        sync: false # Lumi on Claude (optional). Create it at console.anthropic.com; leave empty to keep the feature off. Limits and the monthly cap are set on the admin AI helper page
+      - key: GEMINI_API_KEY
+        sync: false # Lumi on Google Gemini (optional). Create it for free in Google AI Studio; leave empty if you only use Claude. The provider is chosen on the admin AI helper page
 
