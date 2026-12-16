@@ -86,8 +86,8 @@ module.exports = function registerAi({ route, store, send, userOf }) {
     const how = await charge(S, u, limit);
     if (!how) return send(res, 429, noRoom(await room(S, u)));
     try {
-      const out = await AI.complete({ system: AI.named(AI.SYSTEM, S.name), messages, maxTokens: 700 });
-      await AI.record(store, out.usage); await AI.clearError(store);
+      const out = await AI.complete({ system: AI.named(AI.SYSTEM, S.name), messages, maxTokens: 700, provider: S.provider });
+      await AI.record(store, out.usage, S.provider); await AI.clearError(store);
       send(res, 200, Object.assign({ answer: out.text }, await room(S, u)));
     } catch (e) {
       await uncharge(how, u.id);
@@ -138,8 +138,8 @@ module.exports = function registerAi({ route, store, send, userOf }) {
       if (!how) return send(res, 429, noRoom(await room(S, u)));
     }
     try {
-      const out = await AI.complete({ system, messages, maxTokens: mode === 'call' ? 320 : 800 });
-      await AI.record(store, out.usage); await AI.clearError(store);
+      const out = await AI.complete({ system, messages, maxTokens: mode === 'call' ? 320 : 800, provider: S.provider });
+      await AI.record(store, out.usage, S.provider); await AI.clearError(store);
       send(res, 200, Object.assign({ answer: out.text, related: history.length || mode === 'call' ? [] : await related(topic + ' ' + message) }, await room(S, u)));
     } catch (e) {
       await uncharge(how, u.id);
@@ -168,8 +168,8 @@ module.exports = function registerAi({ route, store, send, userOf }) {
     const S = await AI.settings(store); const m = await AI.monthSpend(store); const day = (await store.get('stats', AI.dayId())) || {};
     const users = day.users || {}; const fb = await AI.feedbackList(store);
     send(res, 200, {
-      settings: { name: S.name, enabled: S.adminOn, passDaily: S.passDaily, buyerDaily: S.buyerDaily, freeDaily: S.freeDaily, capUsd: S.capUsd, paidNotes: S.paidNotes },
-      keySet: S.keySet, killed: S.killed, lastError: await AI.lastError(store), running: S.enabled, model: AI.cfg().model,
+      settings: { name: S.name, provider: S.provider, enabled: S.adminOn, passDaily: S.passDaily, buyerDaily: S.buyerDaily, freeDaily: S.freeDaily, capUsd: S.capUsd, paidNotes: S.paidNotes },
+      keySet: S.keySet, keys: S.keys, vendor: S.vendor, keyName: S.keyName, killed: S.killed, lastError: await AI.lastError(store), running: S.enabled, model: AI.cfg(S.provider).model, models: { claude: AI.cfg('claude').model, gemini: AI.cfg('gemini').model }, fallback: AI.cfg('gemini').fallback,
       month: AI.monthId().slice(9), questions: m.calls || 0, tokensIn: m.tokensIn || 0, tokensOut: m.tokensOut || 0,
       spentUsd: Math.round((m.cost || 0) * 10000) / 10000, restingNow: (m.cost || 0) >= S.capUsd,
       today: { students: Object.keys(users).length, questions: Object.values(users).reduce((a, n) => a + n, 0) },
