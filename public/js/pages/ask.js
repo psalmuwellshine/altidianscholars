@@ -1,7 +1,7 @@
 /* Ask Altidian: a study assistant inside the PDF viewer.
    The viewer already has the PDF open, so the text of the pages on screen is read here, on the student's phone, and sent
    with the question. The server decides who may ask (semester pass, free daily questions, spending cap) and talks to Claude. */
-import { icon, toast, aiName } from '../core/ui.js';
+import { icon, toast, aiName, aiVendor } from '../core/ui.js';
 import { passOn } from './pay.js';
 
 const naira = (n) => '₦' + Number(n || 0).toLocaleString('en-NG');
@@ -100,7 +100,7 @@ export function addAsk({ root, body, pdf, m, S, close }) { // S = the app's stat
     const sheet = el('div', 'ask-sheet'); sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', '' + aiName() + '');
     sheet.innerHTML = '<div class="ask-grab"></div><div class="ask-head"><img src="/logo.png" alt="" width="26" height="30"><div class="ask-title"><b>' + aiName() + '</b><span class="ask-scope"></span></div><span class="ask-left"></span><button type="button" class="ask-x" aria-label="Hide">' + icon('x', 18) + '</button></div>'
       + '<div class="ask-modes" role="group" aria-label="What to read"><button type="button" data-mode="page">This page</button><button type="button" data-mode="near" class="on">Nearby pages</button></div>'
-      + '<div class="ask-log" aria-live="polite"></div><div class="ask-foot"></div><div class="ask-note">AI can make mistakes, so check facts. Your question and the page text are sent to Anthropic.</div>';
+      + '<div class="ask-log" aria-live="polite"></div><div class="ask-foot"></div><div class="ask-note">AI can make mistakes, so check facts. Your question and the page text are sent to ' + aiVendor() + '.</div>';
     root.appendChild(sheet); st.sheet = sheet;
     st.log = sheet.querySelector('.ask-log'); st.foot = sheet.querySelector('.ask-foot'); st.scope = sheet.querySelector('.ask-scope'); st.left = sheet.querySelector('.ask-left');
     sheet.querySelector('.ask-x').addEventListener('click', hide);

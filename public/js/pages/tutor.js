@@ -1,7 +1,7 @@
 /* The AI tab: learn something without opening a note. "Teach me" leads a lesson step by step; "Ask a question" answers one.
    Answers here come from general knowledge (no note is attached) and the screen says so. Each turn costs 1 unit:
    today's free allowance is used first, then units the student bought. */
-import { html, icon, toast, dialog, api, aiName } from '../core/ui.js';
+import { html, icon, toast, dialog, api, aiName, aiVendor } from '../core/ui.js';
 import { el, call, format } from './ask.js';
 import * as V from '../core/voice.js';
 
@@ -55,7 +55,7 @@ function build(root, S, u, c) {
   window.addEventListener('hashchange', () => V.stop(), { once: true });
   const log = el('div', 'ask-log tutor-log'); log.setAttribute('aria-live', 'polite'); root.appendChild(log);
   const foot = el('div', 'ask-foot'); root.appendChild(foot);
-  const note = el('div', 'ask-note', 'General knowledge, not your notes. AI can make mistakes, so check facts. Messages are sent to Anthropic.'); root.appendChild(note);
+  const note = el('div', 'ask-note', 'General knowledge, not your notes. AI can make mistakes, so check facts. Messages are sent to ' + aiVendor() + '.'); root.appendChild(note);
 
   const scroll = () => { // show the start of the newest answer if it is long, otherwise the bottom
     const answers = log.querySelectorAll('.ask-ans'); const a = answers[answers.length - 1];
@@ -181,7 +181,7 @@ function build(root, S, u, c) {
     }
     const { box } = dialog(html`<h3>${icon('phone', 20)} Call ${aiName()}</h3>
       <p style="margin:12px 0">Talk and it talks back, like a phone call. Each reply from ${aiName()} uses <b>${i.callCost} unit${i.callCost === 1 ? '' : 's'}</b> (you have ${i.units}).</p>
-      <p class="small muted">Your phone turns your voice into text (in Chrome this is done by Google), and the text is sent to Anthropic to get the answer. Nothing is recorded by Altidian. Allow the microphone when asked.</p>
+      <p class="small muted">Your phone turns your voice into text (in Chrome this is done by Google), and the text is sent to ${aiVendor()} to get the answer. Nothing is recorded by Altidian. Allow the microphone when asked.</p>
       <div class="row gap-s wrap-r" style="margin-top:14px"><button class="btn primary" data-go type="button">${icon('phone', 17)} Start call</button><button class="btn ghost" data-close type="button">Not now</button></div>`);
     box.querySelector('[data-go]').addEventListener('click', () => { box.querySelector('[data-close]').click(); openCall(); });
   });
