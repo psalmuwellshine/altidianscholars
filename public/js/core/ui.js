@@ -216,5 +216,6 @@ export function readFile(file) {
 }
 
 // The name of the study helper (Lumi by default). The admin can change it; app.js sets it from the server's config.
-export const ai = { name: 'Lumi' };
+export const ai = { name: 'Lumi', vendor: 'Anthropic' };
 export const aiName = () => ai.name;
+export const aiVendor = () => ai.vendor;
