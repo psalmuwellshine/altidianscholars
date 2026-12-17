@@ -7,6 +7,8 @@ const RATES = [0.8, 1, 1.2, 1.5];
 let rate = 1;
 try { const r = Number(localStorage.getItem('alt-voice-rate')); if (RATES.includes(r)) rate = r; } catch (e) { /* private mode */ }
 export const rateLabel = () => (rate === 1 ? '1×' : rate + '×');
+export const getRate = () => rate;
+export function setRate(r) { if (!RATES.includes(r)) return; rate = r; try { localStorage.setItem('alt-voice-rate', String(rate)); } catch (e) { /* ignore */ } }
 export function nextRate() { rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; try { localStorage.setItem('alt-voice-rate', String(rate)); } catch (e) { /* ignore */ } return rate; }
 
 let voice = null;
@@ -17,6 +19,7 @@ const vscore = (v) => (/en[-_]NG/i.test(v.lang) ? 5 : /en[-_]GB/i.test(v.lang) ?
 /* English voices installed on this phone, best guesses first. */
 export function listVoices() { return allVoices().filter((v) => /^en[-_]/i.test(v.lang)).sort((a, b) => vscore(b) - vscore(a)); }
 export const voiceId = () => savedUri;
+export const currentVoice = () => voice || (voice = pickVoice());
 export function chooseVoice(uri) {
   savedUri = uri || null;
   try { if (uri) localStorage.setItem('alt-voice', uri); else localStorage.removeItem('alt-voice'); } catch (e) { /* ignore */ }
