@@ -7,7 +7,7 @@ import { el, micHelp } from './aitools.js';
 // opts: ask(text) -> the server's answer ({ answer, units, ... }); info() -> { units, callCost }; onTurn(text, out);
 //       hasHistory; onEnd(message); greeting (optional)
 export function startCall(opts) {
-  const cs = { active: true, muted: false, silent: 0, turns: 0, rec: null, heard: '', t0: Date.now(), state: '' };
+  const cs = { active: true, paused: false, muted: false, silent: 0, turns: 0, rec: null, heard: '', t0: Date.now(), state: '' };
   const info = () => opts.info();
   const ov = el('div', 'call'); ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'Voice call with ' + aiName() + '');
   ov.innerHTML = '<div class="call-top"><b>' + aiName() + '</b><span class="call-time">0:00</span></div>'
@@ -28,18 +28,38 @@ export function startCall(opts) {
   function endCall(msg, mic) {
     if (!cs.active) return; cs.active = false; clearInterval(timer);
     if (cs.rec) { cs.rec.stop(); cs.rec = null; } V.stop();
-    document.removeEventListener('visibilitychange', onHide); document.removeEventListener('keydown', onKey);
+    document.removeEventListener('visibilitychange', onVis); document.removeEventListener('keydown', onKey);
+    if (lock) { try { lock.release(); } catch (e) { /* already released */ } lock = null; }
     ov.remove(); document.body.classList.remove('call-open');
     if (mic) micHelp(() => toast('Microphone is on. Start the call again.')); else toast(msg || 'Call ended. It is saved in your chat history.');
     if (opts.onEnd) opts.onEnd(msg);
   }
-  const onHide = () => { if (document.hidden) endCall('The call ended because the screen went off or you left the page.'); };
+  // Keeps the screen on while the call is open, so it does not go dark in the middle of a conversation.
+  let lock = null;
+  const keepAwake = async () => {
+    try {
+      if (!('wakeLock' in navigator) || lock || !cs.active || document.hidden) return;
+      const l = await navigator.wakeLock.request('screen'); lock = l;
+      l.addEventListener('release', () => { if (lock === l) lock = null; });
+    } catch (e) { lock = null; /* not supported, or the phone refused (battery saver) */ }
+  };
+  keepAwake();
+  // If the student leaves the page or presses the power button, the call waits instead of ending. Chrome cannot listen while the
+  // screen is off, so listening stops, and it carries on by itself when they come back. After 3 minutes away the call ends.
+  let away = 0;
+  const onVis = () => {
+    if (!cs.active) return;
+    if (document.hidden) { away = Date.now(); cs.paused = true; if (cs.rec) { cs.rec.stop(); cs.rec = null; } V.stop(); return; }
+    if (away && Date.now() - away > 3 * 60 * 1000) return endCall('The call ended because you were away for a while.');
+    away = 0; cs.paused = false; cs.silent = 0; keepAwake();
+    if (!cs.muted && (cs.state === 'listening' || cs.state === 'speaking')) hear();
+  };
   const onKey = (ev) => { if (ev.key === 'Escape') endCall(); };
-  document.addEventListener('visibilitychange', onHide); document.addEventListener('keydown', onKey);
+  document.addEventListener('visibilitychange', onVis); document.addEventListener('keydown', onKey);
 
   function say(text, then) { caption(V.plain(text), 'ai'); setState('speaking'); V.speak(text, 'call', then ? () => { if (cs.active) then(); } : null); }
   function hear() {
-    if (!cs.active) return;
+    if (!cs.active || cs.paused) return;
     if (cs.muted) { setState('muted'); return; }
     setState('listening'); cs.heard = '';
     cs.rec = V.listen({
@@ -47,14 +67,14 @@ export function startCall(opts) {
       onInterim: (t) => caption(t, 'you'),
       onFinal: (t) => { cs.heard = t; },
       onEnd: () => {
-        cs.rec = null; if (!cs.active || cs.state !== 'listening') return;
+        cs.rec = null; if (!cs.active || cs.paused || cs.state !== 'listening') return;
         if (cs.heard) { const t = cs.heard; cs.heard = ''; cs.silent = 0; ask(t); return; }
         cs.silent++;
         if (cs.silent >= 4) return endCall('Nobody spoke for a while, so the call ended.');
         if (cs.silent === 2) say('Are you still there?', hear); else hear();
       },
       onError: (e) => {
-        if (e === 'no-speech' || e === 'aborted') return;
+        if (cs.paused || e === 'no-speech' || e === 'aborted') return;
         if (e === 'not-allowed' || e === 'service-not-allowed') endCall('', true);
         else if (e === 'network') endCall('Voice calls need an internet connection. Check your data and call again.');
         else if (e === 'audio-capture') endCall('No microphone was found on this phone.');
