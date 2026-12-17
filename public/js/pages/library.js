@@ -2,19 +2,11 @@ import { fileBtn } from './viewer.js';
 import { listVoices, voiceId, chooseVoice, stop as stopSp, canSpeak, speak, pause as pauseSpeech, resume as resumeSpeech, speechState, nextRate, rateLabel, noVoiceHelp } from '../core/speech.js';
 import { html, icon, dialog, kindLabel, debounce, mount, toast } from '../core/ui.js';
 import { stop as stopSpeech } from '../core/speech.js';
+import { voiceDialog as pickVoice } from '../core/aitools.js';
 import { sponsorSlot, packsSlot, resourceCard, emptyState, scopeBar, inScope, currentScope, scopeState, courseIndex } from './shared.js';
 
 const F = { q: '', course: '', kind: '' };
-function voiceDialog() {
-  stopSp();
-  const vs = listVoices(); const cur = voiceId() || '';
-  dialog(html`<h3>Choose a voice</h3><p class="small muted" style="margin:4px 0 12px">Tap a voice to hear it. It is used for flashcards, quizzes and notes.</p>
-    <div class="voice-list"><button class="voice ${cur ? '' : 'on'}" data-action="sp-voice-pick" data-u="" type="button"><b>Automatic</b><span class="tiny muted">Best voice on this phone</span></button>
-    ${vs.map((v) => html`<button class="voice ${cur === v.voiceURI ? 'on' : ''}" data-action="sp-voice-pick" data-u="${v.voiceURI}" type="button"><b>${v.name}</b><span class="tiny muted">${v.lang}${v.localService ? '' : ' · needs internet'}</span></button>`)}</div>
-    ${vs.length > 1 ? '' : html`<p class="small muted" style="margin-top:10px">Only one voice is installed on this phone.</p>`}
-    <details style="margin-top:12px"><summary class="small">Want better voices?</summary><p class="small muted" style="margin-top:6px"><b>Android:</b> Settings, then Text-to-speech output, choose Google, then Install voice data and pick an English voice (UK, US or Nigerian).<br><b>iPhone:</b> Settings, then Accessibility, then Spoken Content, then Voices, then English, and download an Enhanced or Premium voice.</p></details>
-    <div class="row end" style="margin-top:14px"><button class="btn primary" data-close type="button" autofocus>Done</button></div>`, { onClose: () => stopSp() });
-}
+function voiceDialog() { stopSp(); pickVoice(); }
 
 function filtered(st, S, user) {
   const q = F.q.toLowerCase(); const sc = currentScope(user);
