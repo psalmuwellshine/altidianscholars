@@ -3,6 +3,7 @@ import { reportButton } from './report.js';
 import { discussButton } from './discuss.js';
 import { canSpeak, speak, stop as stopSpeech, speechState, nextRate, rateLabel, noVoiceHelp } from '../core/speech.js';
 import { markBtn, weakCard } from './more.js';
+import * as offpack from '../core/offlinepack.js';
 import { quizCard, emptyState, scopeBar, inScope, currentScope, scopeState } from './shared.js';
 
 const F = { course: '' };
@@ -197,15 +198,16 @@ function resultScreen() {
   const nm = (r.missed || []).length;
   return html`<div class="result card pop"><div class="ring" style="--p:${p}"><b>${p}<small>%</small></b></div>
     <h2>${run.mode === 'exam' ? 'Exam finished. ' : ''}${msg}</h2><p class="muted" style="margin-top:6px">You got <b>${r.correct}</b> of <b>${r.total}</b> in ${quiz.title}.</p>
-    <p style="margin-top:12px">${r.improved ? html`<span class="chip good">${icon('star', 13)} New best score</span>` : html`<span class="chip grey">Your best score stays the same</span>`} ${r.rank ? html`<span class="chip brand">${r.rank} · ${r.points} pts</span>` : ''}</p>
+    ${r.offlineSaved ? html`<div class="alert info" style="margin-top:14px">${icon('refresh', 18)} Saved on this phone. It will count on Ranks and in your best scores when you are back online and logged in.</div>` : ''}
+    <p style="margin-top:12px">${r.offlineSaved ? '' : r.improved ? html`<span class="chip good">${icon('star', 13)} New best score</span>` : html`<span class="chip grey">Your best score stays the same</span>`} ${r.rank ? html`<span class="chip brand">${r.rank} · ${r.points} pts</span>` : ''}</p>
     ${r.newBadges && r.newBadges.length ? html`<div class="alert warning" style="margin-top:16px">${icon('medal', 18)} New badge${r.newBadges.length > 1 ? 's' : ''} unlocked: <b>${r.newBadges.join(', ')}</b></div>` : ''}
     ${r.guest ? html`<div class="alert info" style="margin-top:16px">Create an account to keep your scores safe. <a href="#/register">Sign up</a></div>` : ''}
     ${recapHtml(r)}
     <div class="row gap wrap-r" style="justify-content:center;margin-top:20px">
-      ${nm && !r.guest ? html`<button class="btn primary" data-action="qz-mistakes" type="button">${icon('refresh', 17)} Practise my ${nm} mistake${nm > 1 ? 's' : ''}</button>` : ''}
-      <button class="btn ${nm && !r.guest ? 'ghost' : 'primary'}" data-action="qz-again" type="button">${icon('refresh', 17)} Try again</button>
+      ${nm && !r.guest && !r.offlineSaved ? html`<button class="btn primary" data-action="qz-mistakes" type="button">${icon('refresh', 17)} Practise my ${nm} mistake${nm > 1 ? 's' : ''}</button>` : ''}
+      <button class="btn ${nm && !r.guest && !r.offlineSaved ? 'ghost' : 'primary'}" data-action="qz-again" type="button">${icon('refresh', 17)} Try again</button>
       <button class="btn gold" data-action="qz-review" type="button">Review answers</button>
-      ${r.guest ? '' : html`<button class="btn ghost" data-action="qz-share-score" type="button">${icon('share', 17)} Share my score</button>`}
+      ${r.guest || r.offlineSaved ? '' : html`<button class="btn ghost" data-action="qz-share-score" type="button">${icon('share', 17)} Share my score</button>`}
       <a class="btn ghost" href="#/quizzes">All quizzes</a></div></div>
     <div id="review"></div>`;
 }
@@ -256,7 +258,16 @@ async function submit() {
       r.guest = !user(); run.result = r;
     }
     run.sending = false; draw(); window.scrollTo(0, 0); load().catch(() => {});
-  } catch (e) { run.sending = false; toast(e.message, 'bad'); if (run.mode === 'exam') beginClock(); }
+  } catch (e) {
+    // No internet: mark it here, keep the answers, and send them when the student is back online and logged in.
+    const u = user();
+    if (e && e.status === 0 && run.mode !== 'practice' && u) {
+      const qz = run.quiz; const missed = []; let correct = 0;
+      qz.questions.forEach((x, i) => { if (run.answers[i] === x.a) correct++; else missed.push(i); });
+      if (offpack.enqueue(u.id, qz.id, run.answers)) { run.result = { correct, total: qz.questions.length, improved: false, points: 0, rank: '', newBadges: [], missed, recap: null, guest: false, offlineSaved: true }; run.sending = false; draw(); window.scrollTo(0, 0); return; }
+    }
+    run.sending = false; toast(e.message, 'bad'); if (run.mode === 'exam') beginClock();
+  }
 }
 
 export const runner = {

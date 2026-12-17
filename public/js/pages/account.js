@@ -5,6 +5,7 @@ import * as more from './more.js';
 import { emptyState, placeFields, placeChange, hasPlace, deptName, facultyName, acad } from './shared.js';
 import { passButton } from './pay.js';
 import * as pk from '../core/passkey.js';
+import { card as offlineCard } from './offlinepage.js';
 
 let nextPath = '/';
 const safeNext = (n) => (n && n.startsWith('/') && !n.startsWith('//') ? n : '/');
@@ -12,7 +13,7 @@ const showBox = (id, text, kind = 'bad') => { const b = document.getElementById(
 
 /* ---------- login / register / forgot ---------- */
 export const auth = {
-  async render(a, p, q) { const body = await authBody(a, p, q); return html`${a.user() ? '' : move.ribbon(a.config())}${a.S.cutOff && !a.user() ? html`<div class="alert warning" style="max-width:460px;margin:0 auto 14px">You were logged out because there was no activity for 20 minutes. Log in again to carry on.</div>` : ''}${body}`; },
+  async render(a, p, q) { const body = await authBody(a, p, q); return html`${a.user() ? '' : move.ribbon(a.config())}${a.S.cutOff && !a.user() ? html`<div class="alert warning" style="max-width:460px;margin:0 auto 14px">You were logged out because there was no activity for 20 minutes. Log in again to carry on.</div>` : ''}${a.user() || p.mode !== 'login' ? '' : offlineCard(a.S)}${body}`; },
 };
 async function authBody({ S, user, config, go }, { mode }, query) {
   {
@@ -123,8 +124,8 @@ export const profile = {
           <p class="small"><b>${r === null ? 'Take a quiz to see your score' : r + '% ready'}</b>${c.accuracy === null ? '' : ' · Accuracy ' + c.accuracy + '%'} · ${c.done}/${plural(c.quizzes, 'quiz', 'quizzes')}</p>
           ${c.next ? html`<a class="btn ${c.next.fresh ? 'primary' : 'ghost'} small" href="#/quiz/${c.next.id}" style="margin-top:8px">${c.next.fresh ? 'Try next: ' : 'Practise: '}${c.next.title}</a>` : ''}</div>`; })}</div></div></details></section>` : ''}
 
-      <section class="sec"><div class="sec-head"><div><h2>Recent activity</h2></div></div>
-        ${p.recent.length ? html`<div class="card flat"><ol class="lb">${p.recent.map((a) => html`<li><span class="ico-box ${a.pct >= 70 ? '' : 'brand'}">${icon(a.pct >= 70 ? 'check' : 'refresh', 20)}</span><span class="grow"><b>${a.title}</b><br><span class="tiny muted">${a.course} · ${ago(a.at)}</span></span><span class="pts">${a.correct}/${a.total}</span></li>`)}</ol></div>` : emptyState('clock', 'No activity yet', 'Finish a quiz and it will show up here.')}</section>
+      <section class="sec folds"><details class="fold"><summary><span class="ico-box">${icon('clock', 20)}</span><span class="grow"><b>Recent activity</b><br><span class="tiny muted">Your latest quizzes and scores</span></span></summary><div class="fold-body">
+        ${p.recent.length ? html`<div class="card flat"><ol class="lb">${p.recent.map((a) => html`<li><span class="ico-box ${a.pct >= 70 ? '' : 'brand'}">${icon(a.pct >= 70 ? 'check' : 'refresh', 20)}</span><span class="grow"><b>${a.title}</b><br><span class="tiny muted">${a.course} · ${ago(a.at)}</span></span><span class="pts">${a.correct}/${a.total}</span></li>`)}</ol></div>` : emptyState('clock', 'No activity yet', 'Finish a quiz and it will show up here.')}</div></details></section>
 
       <section class="sec folds"><details class="fold" id="settings"><summary><span class="ico-box">${icon('settings', 20)}</span><span class="grow"><b>Account settings</b><br><span class="tiny muted">Username, password, department, level. Needs your current password.</span></span></summary>
         <div class="fold-body"><div class="card" style="max-width:640px"><div id="set-msg" class="alert bad" hidden role="alert"></div>

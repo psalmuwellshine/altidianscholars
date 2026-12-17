@@ -2,6 +2,8 @@
 import { html, raw, icon, api, toast, dialog, confirmBox, ago, fmtDate, pct, plural, siteOrigin } from '../core/ui.js';
 import { resourceCard, emptyState, scopeOptions, currentScope } from './shared.js';
 import { canSave, isSaved } from '../core/offline.js';
+import { isHidden, xBtn } from '../core/dismiss.js';
+import { quizSaved } from '../core/offlinepack.js';
 import { reportButton } from './report.js';
 import { embedOf } from '../core/video.js';
 import { passButton } from './pay.js';
@@ -61,8 +63,8 @@ export function weakCard(S) {
   const by = new Map();
   st.quizzes.forEach((q) => { const b = best[q.id]; if (!b) return; const x = by.get(q.course) || { course: q.course, c: 0, t: 0, miss: 0, quiz: null }; x.c += b.correct; x.t += b.total; x.miss += (missed[q.id] || []).length; if (!x.quiz || (missed[q.id] || []).length > (missed[x.quiz.id] || []).length) x.quiz = q; by.set(q.course, x); });
   const rows = [...by.values()].filter((x) => x.t > 0).map((x) => Object.assign(x, { avg: pct(x.c, x.t) })).sort((a, b) => a.avg - b.avg).slice(0, 3).filter((x) => x.avg < 85);
-  if (!rows.length) return '';
-  return html`<section class="card weak" style="margin-bottom:16px"><h3 style="margin-bottom:4px">Where to focus</h3><p class="muted small" style="margin-bottom:10px">Your lowest courses so far, from your best quiz scores.</p>
+  if (!rows.length || isHidden('weak')) return '';
+  return html`<section class="card weak dismissable" style="margin-bottom:16px">${xBtn('weak')}<h3 style="margin-bottom:4px">Where to focus</h3><p class="muted small" style="margin-bottom:10px">Your lowest courses so far, from your best quiz scores.</p>
     ${rows.map((x) => html`<div class="row between gap-s wrap-r" style="padding:8px 0;border-top:1px solid var(--line)"><span><b>${x.course}</b> <span class="muted small">${x.avg}% average</span></span>
       ${x.miss ? html`<a class="btn gold small" href="#/quiz/${x.quiz.id}?mode=practice">${icon('refresh', 14)} Practise ${plural(x.miss, 'mistake')}</a>` : html`<a class="btn ghost small" href="#/quiz/${x.quiz.id}">Retake</a>`}</div>`)}</section>`;
 }
@@ -172,12 +174,13 @@ export const actions = {
     </div><button class="btn ghost block" data-close type="button">Close</button></div>`);
     box.querySelectorAll('.rep-btn,.mark-btn').forEach((b) => b.classList.remove('small'));
   },
-  'more-quiz'(el) {
-    const d = el.dataset; const n = Number(d.missed || 0);
+  'more-quiz'(el, ev, ctx) {
+    const d = el.dataset; const n = Number(d.missed || 0); const me = ctx && ctx.user && ctx.user(); const got = me && quizSaved(d.id, me.id);
     dialog(html`<div class="sheet"><h3>${d.title}</h3><p class="tiny muted">${d.course} · ${d.n} questions</p><div class="more-list">
       <a class="btn ghost" data-close href="#/quiz/${d.id}?mode=exam">${icon('clock', 16)} Timed exam</a>
       <a class="btn ghost" data-close href="#/quiz/${d.id}?mode=cards">${icon('refresh', 16)} Flashcards</a>
       ${n ? html`<a class="btn gold" data-close href="#/quiz/${d.id}?mode=practice">${icon('refresh', 16)} Practise ${n} mistake${n > 1 ? 's' : ''}</a>` : ''}
+      ${me ? html`<button class="btn ghost" data-close data-action="quiz-download" data-id="${d.id}" type="button">${icon('download', 16)} ${got ? 'Remove download' : 'Download for offline'}</button>` : ''}
       <button class="btn ghost" data-action="quiz-share" data-id="${d.id}" data-title="${d.title}" data-course="${d.course}" data-n="${d.n}" type="button">${icon('share', 16)} Share this quiz</button>
     </div><button class="btn ghost block" data-close type="button">Close</button></div>`);
   },

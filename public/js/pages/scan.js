@@ -98,7 +98,7 @@ export function openScan(opts) {
     <div id="scan-1">
       ${opts.scopeHtml || ''}
       <label class="field"><span>Photo or scan</span><input type="file" name="photo" accept="image/*"><small id="scan-status" class="muted"></small></label>
-      <label class="field"><span>Text of the timetable</span><textarea name="text" rows="7" class="code" placeholder="Monday&#10;8:00-10:00 MBH222 Metabolism LT1&#10;Tuesday&#10;2pm-4pm ANA204 Gross anatomy Lab 2"></textarea></label>
+      <label class="field"><span>Text of the timetable</span><small>One detail per line: time, course code, course title, venue. Put the day on its own line first.</small><textarea name="text" rows="10" class="code" placeholder="Monday&#10;8:00-10:00&#10;MBH222&#10;Metabolism&#10;LT1&#10;Tuesday&#10;2pm-4pm&#10;ANA204&#10;Gross anatomy&#10;Lab 2"></textarea></label>
       <label class="field"><span>These are mostly</span><select name="defkind">${KINDS.map(([k, l]) => html`<option value="${k}">${l === 'Weekly class' ? 'Weekly classes' : l + 's'}</option>`)}</select></label>
       <div class="row end gap"><button class="btn ghost" data-close type="button">Cancel</button><button class="btn primary" data-action="scan-read" type="button">${icon('search', 16)} Read it</button></div>
     </div>
