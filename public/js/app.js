@@ -23,6 +23,9 @@ import * as report from './pages/report.js';
 import { saveSnapshot, loadSnapshot } from './core/offline.js';
 import * as push from './core/push.js';
 import * as idle from './core/idle.js';
+import * as dismissMod from './core/dismiss.js';
+import * as offpack from './core/offlinepack.js';
+import * as offlinePg from './pages/offlinepage.js';
 import * as more from './pages/more.js';
 import * as discuss from './pages/discuss.js';
 import * as channels from './pages/channels.js';
@@ -56,19 +59,19 @@ export async function load() {
       try { await api('POST', '/api/logout'); } catch (e) { /* the session cookie is cleared next time */ }
       S.state = await api('GET', '/api/state?device=' + encodeURIComponent(S.device)); setAi(); S.cutOff = true;
     }
-    S.offline = false;
+    S.offline = false; S.pinMode = false;
     saveSnapshot(S.state);
   } catch (e) {
     // No connection: open with the last copy of the data, so saved notes and the timetable still work.
-    const snap = e.status === 0 ? loadSnapshot() : null;
+    const snap = e.status === 0 ? (S.pinMode ? S.state : loadSnapshot()) : null; // in the PIN-opened mode the downloads stay as they are
     if (!snap) throw e;
     S.state = snap; S.offline = true; setAi();
-    if (idle.expired()) { S.state = Object.assign({}, snap, { user: null, me: null, notice: null }); S.cutOff = true; }
+    if (idle.expired()) { S.pinMode = false; S.state = Object.assign({}, snap, { user: null, me: null, notice: null }); S.cutOff = true; }
   }
   S.profile = null;
   if (S.state.user) { idle.ensure(); S.cutOff = false; if (lastUid !== S.state.user.id) { more.resetMarks(); lastUid = S.state.user.id; } if (!S.offline) more.prime(); }
   renderChrome();
-  if (S.state.user && !S.offline) push.sync();
+  if (S.state.user && !S.offline) { push.sync(); offpack.sync(S.state.user.id, api).then((n) => { if (n) toast(n + ' quiz score' + (n === 1 ? '' : 's') + ' taken offline ' + (n === 1 ? 'is' : 'are') + ' now counted.'); }).catch(() => {}); }
   return S.state;
 }
 export const user = () => S.state && S.state.user;
@@ -85,9 +88,10 @@ const PAGES = [
   { id: 'ask', path: '/ask', label: 'AI', icon: 'spark', mod: tutor },
   { id: 'chat', path: '/chat', label: 'Chat', icon: 'chat', mod: chat },
 ];
-const visiblePages = () => PAGES.filter((p) => p.id === 'chat' ? !!(S.state && S.state.config.chatEnabled) : p.id === 'ask' ? !!(S.state && S.state.config.aiOn) : true);
+const OFFLINE_PAGE = { id: 'offline', path: '/offline', label: 'Downloads', icon: 'download', mod: offlinePg };
+const visiblePages = () => S.pinMode ? [OFFLINE_PAGE] : PAGES.filter((p) => p.id === 'chat' ? !!(S.state && S.state.config.chatEnabled) : p.id === 'ask' ? !!(S.state && S.state.config.aiOn) : true);
 const ctxApi = { S, load, user, config, go, renderView: () => route() };
-const modules = [reviewPg, home, library, quizzes, board, events, election, account, viewer, pay, chat, timetable, share, pushask, saved, rep, notify, cgpa, report, more, discuss, channels, scan, campus, verify];
+const modules = [offlinePg, dismissMod, reviewPg, home, library, quizzes, board, events, election, account, viewer, pay, chat, timetable, share, pushask, saved, rep, notify, cgpa, report, more, discuss, channels, scan, campus, verify];
 const actions = Object.assign({}, ...modules.map((m) => m.actions || {}), sponsorActions);
 
 /* ---------- chrome (header, notice, tabs, footer) ---------- */
@@ -123,6 +127,7 @@ function parse() {
 function currentId() {
   const { path } = parse();
   if (path === '/') return 'home';
+  if (path === '/offline') return 'offline';
   const hit = PAGES.find((p) => p.path !== '/' && path.startsWith(p.path));
   if (hit) return hit.id;
   if (path.startsWith('/quiz/')) return 'quizzes';
@@ -150,6 +155,7 @@ async function route() {
   else if (path === '/timetable') page = timetable;
   else if (path === '/share') page = share;
   else if (path === '/saved') page = saved;
+  else if (path === '/offline') page = offlinePg.page;
   else if (path === '/campus') page = campus;
   else if (path === '/verify' || path.startsWith('/verify/')) { page = verify; params = { code: path.slice(8) }; }
   else if (path === '/rep') page = rep;
@@ -167,6 +173,8 @@ async function route() {
   else page = null;
 
   const isAuthPage = ['/login', '/register', '/forgot'].includes(path);
+  // Opened with the offline PIN: only the downloads are reachable.
+  if (S.pinMode && user() && !(path === '/offline' || path === '/saved' || path.startsWith('/quiz/'))) { go('/offline'); return; }
   const isPublic = path === '/verify' || path.startsWith('/verify/'); // anyone may check a receipt
   if (!user() && !isAuthPage && !isPublic) { // logged-out visitors always land on the login page first
     go(path === '/' ? '/login' : '/login?next=' + encodeURIComponent(full));
@@ -234,7 +242,7 @@ async function idleCheck() {
   if (idle.expired()) {
     warned = false;
     // Log out on screen straight away. The server may be asleep (free hosting) and slow to answer, so the cookie is cleared in the background.
-    S.cutOff = true; S.state = Object.assign({}, S.state, { user: null, me: null, notice: null }); S.profile = null;
+    S.pinMode = false; S.cutOff = true; S.state = Object.assign({}, S.state, { user: null, me: null, notice: null }); S.profile = null;
     renderChrome(); go('/login');
     api('POST', '/api/logout').catch(() => { /* offline: the cookie is cleared the next time the app loads */ });
     return;
@@ -247,7 +255,7 @@ idle.watch(idleCheck);
 async function heartbeat() {
   if (!S.state || !S.state.user) return;
   try { await api('GET', '/api/ping'); if (S.offline) { load().then(route).catch(() => {}); } }
-  catch (e) { if (e.status === 0 && !S.offline) { S.offline = true; renderChrome(); } }
+  catch (e) { if (e.status === 0 && !S.offline) { S.offline = true; renderChrome(); if (/^#\/login/.test(location.hash)) route(); } }
 }
 setInterval(heartbeat, 60000);
 window.addEventListener('online', () => { idleCheck(); });
