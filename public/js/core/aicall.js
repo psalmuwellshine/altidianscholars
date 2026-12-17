@@ -28,7 +28,7 @@ export function startCall(opts) {
   function endCall(msg, mic) {
     if (!cs.active) return; cs.active = false; clearInterval(timer);
     if (cs.rec) { cs.rec.stop(); cs.rec = null; } V.stop();
-    document.removeEventListener('visibilitychange', onVis); document.removeEventListener('keydown', onKey);
+    window.removeEventListener('pagehide', pause); document.removeEventListener('visibilitychange', onVis); document.removeEventListener('keydown', onKey);
     if (lock) { try { lock.release(); } catch (e) { /* already released */ } lock = null; }
     ov.remove(); document.body.classList.remove('call-open');
     if (mic) micHelp(() => toast('Microphone is on. Start the call again.')); else toast(msg || 'Call ended. It is saved in your chat history.');
@@ -46,16 +46,21 @@ export function startCall(opts) {
   keepAwake();
   // If the student leaves the page or presses the power button, the call waits instead of ending. Chrome cannot listen while the
   // screen is off, so listening stops, and it carries on by itself when they come back. After 3 minutes away the call ends.
-  let away = 0;
+  // Some phones tell the page the screen went off AFTER the microphone has already stopped, so a stopped microphone or an error
+  // while the page is hidden is never treated as the end of the call: it only pauses it.
+  let away = 0; cs.pending = '';
+  const pause = () => { if (!cs.active) return; if (!away) away = Date.now(); cs.paused = true; if (cs.rec) { try { cs.rec.stop(); } catch (e) { /* ignore */ } cs.rec = null; } V.stop(); };
   const onVis = () => {
     if (!cs.active) return;
-    if (document.hidden) { away = Date.now(); cs.paused = true; if (cs.rec) { cs.rec.stop(); cs.rec = null; } V.stop(); return; }
+    if (document.hidden) { pause(); return; }
     if (away && Date.now() - away > 3 * 60 * 1000) return endCall('The call ended because you were away for a while.');
     away = 0; cs.paused = false; cs.silent = 0; keepAwake();
+    if (cs.pending) { const t = cs.pending; cs.pending = ''; say(t, hear); return; } // an answer that came while the screen was off is read now
+    if (cs.state === 'thinking') return; // the answer is still on its way and will be read when it arrives
     if (!cs.muted && (cs.state === 'listening' || cs.state === 'speaking')) hear();
   };
   const onKey = (ev) => { if (ev.key === 'Escape') endCall(); };
-  document.addEventListener('visibilitychange', onVis); document.addEventListener('keydown', onKey);
+  document.addEventListener('visibilitychange', onVis); document.addEventListener('keydown', onKey); window.addEventListener('pagehide', pause);
 
   function say(text, then) { caption(V.plain(text), 'ai'); setState('speaking'); V.speak(text, 'call', then ? () => { if (cs.active) then(); } : null); }
   function hear() {
@@ -68,6 +73,7 @@ export function startCall(opts) {
       onFinal: (t) => { cs.heard = t; },
       onEnd: () => {
         cs.rec = null; if (!cs.active || cs.paused || cs.state !== 'listening') return;
+        if (document.hidden) { pause(); return; }
         if (cs.heard) { const t = cs.heard; cs.heard = ''; cs.silent = 0; ask(t); return; }
         cs.silent++;
         if (cs.silent >= 4) return endCall('Nobody spoke for a while, so the call ended.');
@@ -75,9 +81,14 @@ export function startCall(opts) {
       },
       onError: (e) => {
         if (cs.paused || e === 'no-speech' || e === 'aborted') return;
-        if (e === 'not-allowed' || e === 'service-not-allowed') endCall('', true);
-        else if (e === 'network') endCall('Voice calls need an internet connection. Check your data and call again.');
-        else if (e === 'audio-capture') endCall('No microphone was found on this phone.');
+        // wait a moment: if the screen is going off, the phone reports these errors first and the page is told about it a little later
+        setTimeout(() => {
+          if (!cs.active) return;
+          if (document.hidden || cs.paused) { pause(); return; }
+          if (e === 'not-allowed' || e === 'service-not-allowed') endCall('', true);
+          else if (e === 'network') endCall('Voice calls need an internet connection. Check your data and call again.');
+          else if (e === 'audio-capture') endCall('No microphone was found on this phone.');
+        }, 700);
       },
     });
   }
@@ -87,6 +98,7 @@ export function startCall(opts) {
       const out = await opts.ask(text);
       if (!cs.active) return;
       cs.turns++; if (opts.onTurn) opts.onTurn(text, out); costLine();
+      if (cs.paused || document.hidden) { caption(V.plain(out.answer), 'ai'); cs.pending = out.answer; setState('speaking'); return; } // read when they come back
       if (out.units < out.callCost) { say(out.answer, () => endCall('You have used all your units for calls. Get more units to keep talking.')); return; }
       if (cs.turns >= 60) { say(out.answer, () => endCall('That was a long call, so it ended. Start another any time.')); return; }
       say(out.answer, hear);

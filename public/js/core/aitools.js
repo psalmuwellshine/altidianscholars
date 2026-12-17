@@ -111,7 +111,7 @@ export async function askMic() {
 
 /* ---------- starting a voice call: can this phone, has the student units, is the microphone on ---------- */
 // info(): the live balance. onGetUnits(): opens the "Get units" screen. start(): opens the call. Nothing opens until all checks pass.
-export function callGate({ info, onGetUnits, start }) {
+export async function callGate({ info, onGetUnits, start }) {
   const i = info(); V.stop();
   if (i.callOn === false) { toast('Voice calls are switched off for now.'); return; }
   if (!V.canListen() || !V.canSpeak()) {
@@ -121,6 +121,10 @@ export function callGate({ info, onGetUnits, start }) {
     const { box } = dialog(html`<h3>${icon('phone', 20)} Voice call</h3><p style="margin:12px 0">A voice call uses <b>${i.callCost} unit${i.callCost === 1 ? '' : 's'}</b> for each reply, and you have <b>${i.units}</b>. Free daily turns do not cover calls. Units never expire.</p><div class="row gap-s wrap-r"><button class="btn gold" data-units type="button">${icon('plus', 16)} Get units</button><button class="btn ghost" data-close type="button">Close</button></div>`);
     box.querySelector('[data-units]').addEventListener('click', () => { box.querySelector('[data-close]').click(); onGetUnits(); }); return;
   }
+  // Already allowed: no explaining screen, the call simply opens. Blocked: go straight to the steps. Only a first-timer sees the explanation.
+  const ms = await micState();
+  if (ms === 'granted') { start(); return; }
+  if (ms === 'denied') { micHelp(start); return; }
   const { box, close } = dialog(html`<h3>${icon('phone', 20)} Call ${aiName()}</h3>
     <p style="margin:12px 0">Talk and it talks back, like a phone call. Each reply from ${aiName()} uses <b>${i.callCost} unit${i.callCost === 1 ? '' : 's'}</b> (you have ${i.units}).</p>
     <div class="mic-ask">${icon('mic', 20)}<span>${aiName()} needs your <b>microphone</b> to hear you. When your phone asks, tap <b>Allow</b>.</span></div>
