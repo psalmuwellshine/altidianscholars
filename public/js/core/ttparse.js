@@ -1,5 +1,7 @@
 // Turns the text of a timetable (typed, pasted, or read from a photo) into timetable entries.
-// It looks line by line for a day or date, a time range, a course code and a venue. Everything is shown
+// It reads two layouts: everything on one line ("Monday 8:00-10:00 MBH222 Metabolism LT1"), or one detail per line:
+// the time, then the course code, the course title and the venue, each on its own line.
+// It looks for a day or date, a time range, a course code and a venue. Everything is shown
 // for review afterwards, so a wrong guess is easy to fix.
 const DAY_WORDS = [['mon', 1], ['tue', 2], ['wed', 3], ['thu', 4], ['fri', 5], ['sat', 6], ['sun', 7]];
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -46,12 +48,35 @@ const COURSE = /\b([A-Za-z]{3})\s?-?\s?(\d{3})\b/;
 const VENUE = /\b((?:LT|LR|CR|Room|Rm|Lab(?:oratory)?|Hall|Theatre|Auditorium)\s?-?\s?[A-Za-z0-9]{0,4})\b/i;
 
 export function parseTimetable(text, { kind = 'class', year = new Date().getFullYear() } = {}) {
-  const rows = []; let day = 0; let date = '';
+  const rows = []; let day = 0; let date = ''; let vb = null; // vb: an entry whose details come on the lines after its time
+  const flushV = () => {
+    if (!vb) return; const b = vb; vb = null;
+    if (!b.code && !b.title && !b.venue) return;
+    const lower = (b.code + ' ' + b.title + ' ' + b.venue).toLowerCase();
+    let k = /\bexam/.test(lower) ? 'exam' : /\b(test|quiz|ca\b|assessment)/.test(lower) ? 'test' : kind;
+    if (k === 'class' && !b.day && b.date) k = 'exam';
+    const title = b.title.slice(0, 50);
+    rows.push({ kind: k, day: k === 'class' ? (b.day || 0) : 0, date: k === 'class' ? '' : (b.date || ''), start: b.start, end: b.end, course: b.code, title: b.code ? (b.code + (title ? ' ' + title : '')) : (title || 'Class'), venue: b.venue.slice(0, 40) });
+  };
   String(text || '').split(/\r?\n/).slice(0, 400).forEach((raw) => {
     const line = raw.replace(/\s+/g, ' ').trim(); if (line.length < 2) return;
     const d = dayOf(line); const dt = dateOf(line, year); const r = rangeOf(line); const c = line.match(COURSE);
+    if (d || dt) flushV();
     if (d) { day = d; date = ''; }
     if (dt) { date = dt; day = 0; }
+    // A line that holds only the time (maybe with the day) opens an entry; the next lines are its course code, title and venue.
+    if (r && !c) {
+      const left = line.replace(/\b\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}\b/g, ' ').replace(RANGE, ' ').replace(/\b(mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?\b/ig, ' ').replace(/[|@,;:–—-]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!left) { flushV(); vb = { start: r.start, end: r.end, day: d || day, date: dt || date, code: '', title: '', venue: '' }; return; }
+    }
+    if (vb && !r && !d && !dt) {
+      const clean = (t) => t.replace(/[|@;:–—]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!vb.code && c) { vb.code = (c[1] + c[2]).toUpperCase(); const more = clean(line.replace(COURSE, ' ')); if (more && !vb.title) vb.title = more; }
+      else if (!vb.title) vb.title = clean(line);
+      else if (!vb.venue) vb.venue = clean(line);
+      return;
+    }
+    if (r || c) flushV();
     if (!r && !c) return; // a heading such as "MONDAY" or "Exam timetable"
     const lower = line.toLowerCase();
     let k = /\bexam/.test(lower) ? 'exam' : /\b(test|quiz|ca\b|assessment)/.test(lower) ? 'test' : kind;
@@ -62,6 +87,7 @@ export function parseTimetable(text, { kind = 'class', year = new Date().getFull
     const code = c ? (c[1] + c[2]).toUpperCase() : '';
     rows.push({ kind: k, day: k === 'class' ? (d || day || 0) : 0, date: k === 'class' ? '' : (dt || date || ''), start: r ? r.start : '', end: r ? r.end : '', course: code, title: code ? (code + (rest ? ' ' + rest : '')) : (rest || 'Class'), venue: v ? v[1].replace(/\s+/g, ' ').trim() : '' });
   });
+  flushV();
   return rows;
 }
 // what is still missing before the server will accept a row
