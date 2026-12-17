@@ -135,6 +135,7 @@ module.exports = function registerAdmin({ route, store, send, push }) {
   });
   route('POST', '/api/admin/users/:id/clear-scores', A, async (req, res, ctx) => {
     await store.del('scores', ctx.params[0]);
+    await store.del('aichats', ctx.params[0]);
     send(res, 200, { ok: true });
   });
   route('DELETE', '/api/admin/users/:id', A, async (req, res, ctx) => {

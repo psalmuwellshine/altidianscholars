@@ -7,6 +7,7 @@ const H = require('../lib/helpers');
 const D = require('../lib/domain');
 const AI = require('../lib/ai');
 const Units = require('../lib/units');
+const Chats = require('../lib/chats');
 
 const { HttpError, clean } = H;
 
@@ -48,7 +49,7 @@ module.exports = function registerAi({ route, store, send, userOf }) {
     if (await Units.spend(store, u.id, 1, 'AI question')) return 'unit';
     return '';
   }
-  const uncharge = (how, uid) => (how === 'unit' ? Units.credit(store, uid, 1, 'Returned: the question did not run') : AI.refund(store, uid));
+  const uncharge = async (how, uid, n) => { if (how === 'unit') return Units.credit(store, uid, 1, 'Returned: the question did not run'); if (how === 'call') return Units.credit(store, uid, n || 1, 'Returned: the call reply did not run'); return AI.refund(store, uid); };
   const noRoom = (r) => ({ error: r.plan === 'pass' ? 'You have used your ' + r.limit + ' questions for today. Get units to keep going, or they come back tomorrow.' : 'You have used your questions for today.', reason: r.plan === 'pass' ? 'limit' : 'upsell', plan: r.plan, remaining: 0, units: 0, left: 0 });
 
   route('GET', '/api/ai/status', {}, async (req, res, ctx) => {
@@ -82,19 +83,31 @@ module.exports = function registerAi({ route, store, send, userOf }) {
     });
     messages.push({ role: 'user', content: history.length ? question : wrap(title, context, question) });
 
+    const isCall = b.mode === 'call'; // a spoken conversation about the note: paid for with units, like a call in the AI tab
     const p = plan(u); const limit = limitFor(S, p);
-    const how = await charge(S, u, limit);
-    if (!how) return send(res, 429, noRoom(await room(S, u)));
+    let how = ''; let paid = 1;
+    if (isCall) {
+      const cs = await Units.callSettings(store); paid = cs.callCost;
+      if (!cs.callOn) throw new HttpError(403, 'Voice calls are switched off for now.');
+      if (await Units.spend(store, u.id, cs.callCost, 'Voice call')) how = 'call';
+      else { const r = await room(S, u); return send(res, 429, Object.assign({}, r, { error: 'A voice call uses ' + cs.callCost + ' unit' + (cs.callCost === 1 ? '' : 's') + ' for each reply, and you have ' + r.units + '. Get units to talk to ' + S.name + '.', reason: 'units' })); }
+    } else {
+      how = await charge(S, u, limit);
+      if (!how) return send(res, 429, noRoom(await room(S, u)));
+    }
     try {
-      const out = await AI.complete({ system: AI.named(AI.SYSTEM, S.name), messages, maxTokens: 700, provider: S.provider });
+      const system = AI.named(AI.SYSTEM, S.name) + (isCall ? '\nThis is a spoken voice call. Answer in 2 to 4 short spoken sentences. No lists, no markdown, no symbols. Speak the way a friendly tutor would on the phone.' : '');
+      const out = await AI.complete({ system, messages, maxTokens: isCall ? 320 : 700, provider: S.provider });
       await AI.record(store, out.usage, S.provider); await AI.clearError(store);
+      await Chats.add(store, u.id, { id: b.chat, kind: 'note', file: H.str(b.file, 40), title, mode: isCall ? 'call' : 'ask', q: question, a: out.text });
       send(res, 200, Object.assign({ answer: out.text }, await room(S, u)));
     } catch (e) {
-      await uncharge(how, u.id);
+      await uncharge(how, u.id, paid);
       if (e instanceof AI.AiError) {
         await AI.noteError(store, e);
         if (e.kind === 'busy') throw new HttpError(503, '' + S.name + ' is busy right now. Please try again in a minute.');
-        throw new HttpError(503, '' + S.name + ' is not available right now. Please try again later.'); // the real reason is in the server log
+        if (e.kind === 'empty') throw new HttpError(503, '' + S.name + ' could not put an answer together this time. Please ask again.');
+        throw new HttpError(503, '' + S.name + ' is not available right now. Please try again later.'); // the real reason is in the Admin AI helper page and the server log
       }
       throw e;
     }
@@ -140,16 +153,38 @@ module.exports = function registerAi({ route, store, send, userOf }) {
     try {
       const out = await AI.complete({ system, messages, maxTokens: mode === 'call' ? 320 : 800, provider: S.provider });
       await AI.record(store, out.usage, S.provider); await AI.clearError(store);
+      await Chats.add(store, u.id, { id: b.chat, kind: 'tutor', title: topic || message, mode, q: message, a: out.text });
       send(res, 200, Object.assign({ answer: out.text, related: history.length || mode === 'call' ? [] : await related(topic + ' ' + message) }, await room(S, u)));
     } catch (e) {
-      await uncharge(how, u.id);
+      await uncharge(how, u.id, paid);
       if (e instanceof AI.AiError) {
         await AI.noteError(store, e);
         if (e.kind === 'busy') throw new HttpError(503, '' + S.name + ' is busy right now. Please try again in a minute.');
+        if (e.kind === 'empty') throw new HttpError(503, '' + S.name + ' could not put an answer together this time. Please ask again.');
         throw new HttpError(503, '' + S.name + ' is not available right now. Please try again later.');
       }
       throw e;
     }
+  });
+
+  /* ---------- the student's own chat history (private to them) ---------- */
+  route('GET', '/api/ai/chats', {}, async (req, res, ctx) => {
+    const u = await need(req); const file = H.str(ctx.query.get('file') || '', 40);
+    send(res, 200, { chats: await Chats.list(store, u.id, file), keepDays: Chats.KEEP_DAYS });
+  });
+  route('GET', '/api/ai/chats/:id', {}, async (req, res, ctx) => {
+    const u = await need(req); const id = String(ctx.params[0] || '');
+    const c = Chats.ID.test(id) ? await Chats.get(store, u.id, id) : null;
+    if (!c) throw new HttpError(404, 'That chat is no longer saved.');
+    send(res, 200, c);
+  });
+  route('DELETE', '/api/ai/chats/:id', {}, async (req, res, ctx) => {
+    const u = await need(req); const id = String(ctx.params[0] || '');
+    if (Chats.ID.test(id)) await Chats.remove(store, u.id, id);
+    send(res, 200, { ok: true });
+  });
+  route('DELETE', '/api/ai/chats', {}, async (req, res) => {
+    const u = await need(req); await Chats.clear(store, u.id); send(res, 200, { ok: true });
   });
 
   // A thumbs up/down or a report on one answer. Only what the student chose to rate is saved.
