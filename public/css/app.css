@@ -927,3 +927,9 @@ body.call-open { overflow: hidden; }
 .danger-t { color: var(--bad, #b3261e); }
 /* inside the note viewer (it sits above ordinary dialogs), these must sit above it */
 body.viewing .modal-back, body.viewing .call { z-index: 360; }
+
+/* v2.5.8: closable notices */
+.dismissable { position: relative; }
+.x-close { position: absolute; top: 8px; right: 8px; z-index: 2; width: 30px; height: 30px; border-radius: 50%; border: 0; background: transparent; color: var(--muted, #8a93ad); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.x-close:hover, .x-close:focus-visible { background: color-mix(in srgb, currentColor 14%, transparent); color: inherit; }
+.dismissable h2, .dismissable h3 { padding-right: 30px; }
