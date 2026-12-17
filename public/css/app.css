@@ -779,7 +779,10 @@ body.viewing .fab-support { display: none; }
 
 /* ---------- the AI tab ---------- */
 .tutor-wrap { max-width: 720px; margin: 0 auto; }
-.tutor { display: flex; flex-direction: column; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 22px; overflow: hidden; height: calc(100dvh - 190px); min-height: 460px; box-shadow: var(--shadow); }
+/* The AI tab: no announcement strip, and the chat fills the screen down to the tab bar (nothing wasted below it). */
+body:has(.tutor-wrap) .notice { display: none; }
+@media (max-width: 879px) { body.has-tabs main:has(.tutor-wrap) { padding-bottom: calc(var(--tab-h) + 12px + env(safe-area-inset-bottom)); } }
+.tutor { display: flex; flex-direction: column; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 22px; overflow: hidden; height: calc(100dvh - var(--nav-h) - var(--tab-h) - 26px - env(safe-area-inset-bottom)); min-height: 460px; box-shadow: var(--shadow); }
 .tutor-head { display: flex; align-items: center; gap: 10px; padding: 14px 14px 4px; flex: none; }
 .tutor-logo { flex: none; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; background: linear-gradient(135deg, #2f6be0, #1F4DB8); color: #FFD46B; }
 .tutor-pill { border: 0; cursor: pointer; font-family: inherit; }
@@ -877,3 +880,50 @@ body.call-open { overflow: hidden; }
 .qd-i { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 10px 12px; text-align: left; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
 .qd-i span { font-size: .8rem; color: var(--muted); }
 .qd-i:hover, .qd-i:focus-visible { border-color: var(--brand); }
+
+/* ---------- v2.5.6: the ••• menu, voice picker, microphone help, saved chats ---------- */
+.aim-back { position: fixed; inset: 0; z-index: 400; background: transparent; }
+.aim { position: fixed; min-width: 236px; max-width: min(320px, calc(100vw - 24px)); padding: 6px; border-radius: 16px; background: var(--surface, #fff); color: var(--ink, #111); border: 1px solid var(--line, rgba(127, 127, 127, .3)); box-shadow: 0 14px 40px rgba(0, 0, 0, .35); animation: fade .12s ease; }
+.aim-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; border-radius: 11px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; min-height: 46px; }
+.aim-item:hover, .aim-item:focus-visible { background: var(--surface-2, rgba(127, 127, 127, .12)); outline: 0; }
+.aim-item:active { background: var(--brand-soft, rgba(127, 127, 127, .2)); }
+.aim-ic { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; background: var(--surface-2, rgba(127, 127, 127, .12)); color: var(--brand-ink, inherit); }
+.aim-t { flex: 1; min-width: 0; display: grid; }
+.aim-t b { font-size: 14.5px; font-weight: 700; } .aim-t small { font-size: 12px; opacity: .65; }
+.aim-tick { flex: none; width: 22px; text-align: center; font-weight: 800; color: var(--good, #1a7f4b); }
+.aim-line { height: 1px; margin: 5px 8px; background: var(--line, rgba(127, 127, 127, .25)); }
+.aim-more { flex: none; }
+.ask-sheet .aim-more { background: rgba(255, 255, 255, .1); color: #fff; }
+.tutor-head .aim-more { margin-left: 0; }
+.ask-one-row { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 2px; }
+.ask-one-row::-webkit-scrollbar { display: none; }
+.ask-one-row .ask-chip { flex: none; white-space: nowrap; }
+/* voice picker */
+.vc-list { display: grid; gap: 6px; max-height: 46vh; overflow-y: auto; margin-bottom: 12px; }
+.vc-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 14px; border-radius: 14px; border: 1.5px solid var(--line, rgba(127, 127, 127, .3)); background: var(--surface-2, transparent); color: inherit; font: inherit; text-align: left; cursor: pointer; min-height: 52px; }
+.vc-row.on { border-color: var(--gold, #F4B400); background: var(--gold-soft, rgba(244, 180, 0, .15)); }
+.vc-t { flex: 1; min-width: 0; display: grid; } .vc-t b { font-size: 16px; } .vc-t small { font-size: 12px; opacity: .65; }
+.vc-hear { flex: none; font-size: 12.5px; font-weight: 700; padding: 4px 11px; border-radius: 999px; background: var(--brand-soft, rgba(127, 127, 127, .15)); color: var(--brand-ink, inherit); }
+.vc-row.on .vc-hear { background: var(--gold, #F4B400); color: var(--on-gold, #111); }
+.vc-speed { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-weight: 700; font-size: 14px; }
+.vc-modes { margin: 0; }
+.vc-modes button.on { background: var(--gold, #FFC53D); color: var(--on-gold, #0F1B3D); }
+.vc-modes button { color: inherit; }
+/* microphone help */
+.mic-steps { margin: 6px 0 12px; padding-left: 22px; display: grid; gap: 8px; line-height: 1.45; }
+.mic-ask { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; background: var(--gold-soft, rgba(244, 180, 0, .15)); margin: 4px 0 10px; line-height: 1.45; }
+.mic-ask .ic { flex: none; margin-top: 2px; }
+/* saved chats */
+.hx-list { display: grid; gap: 6px; max-height: 52vh; overflow-y: auto; }
+.hx-row { display: flex; align-items: stretch; gap: 6px; }
+.hx-open { flex: 1; min-width: 0; display: grid; text-align: left; padding: 10px 14px; border-radius: 14px; border: 1.5px solid var(--line, rgba(127, 127, 127, .3)); background: var(--surface-2, transparent); color: inherit; font: inherit; cursor: pointer; min-height: 52px; }
+.hx-open b { font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .hx-open small { font-size: 12px; opacity: .65; }
+.hx-open:active { border-color: var(--gold, #F4B400); }
+.hx-del { flex: none; width: 44px; border: 0; border-radius: 14px; background: transparent; color: var(--bad, #b3261e); cursor: pointer; display: grid; place-items: center; }
+.hx-del:active { background: var(--bad-bg, rgba(179, 38, 30, .12)); }
+.hx-empty { text-align: center; padding: 18px 6px; opacity: .7; line-height: 1.5; }
+.hx-read { max-height: 56vh; overflow-y: auto; display: grid; gap: 4px; }
+.hx-read .ask-msg.q { margin-left: 28px; }
+.danger-t { color: var(--bad, #b3261e); }
+/* inside the note viewer (it sits above ordinary dialogs), these must sit above it */
+body.viewing .modal-back, body.viewing .call { z-index: 360; }
