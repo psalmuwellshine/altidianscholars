@@ -26,6 +26,8 @@ import * as idle from './core/idle.js';
 import * as dismissMod from './core/dismiss.js';
 import * as offpack from './core/offlinepack.js';
 import * as offlinePg from './pages/offlinepage.js';
+import * as guard from './pages/guard.js';
+import * as chatPics from './pages/chatpics.js';
 import * as more from './pages/more.js';
 import * as discuss from './pages/discuss.js';
 import * as channels from './pages/channels.js';
@@ -60,6 +62,9 @@ export async function load() {
       S.state = await api('GET', '/api/state?device=' + encodeURIComponent(S.device)); setAi(); S.cutOff = true;
     }
     S.offline = false; S.pinMode = false;
+    window.__altUser = S.state.user;
+    if (S.state.user && S.state.user.staff) guard.tellAdmin(S.state.user);
+    if (S.state.kicked) { S.cutOff = true; setTimeout(() => toast('You were signed out because your account was opened on more devices than allowed. Log in again, or sign out your other devices from your profile.', 'bad'), 400); }
     saveSnapshot(S.state);
   } catch (e) {
     // No connection: open with the last copy of the data, so saved notes and the timetable still work.
@@ -91,7 +96,7 @@ const PAGES = [
 const OFFLINE_PAGE = { id: 'offline', path: '/offline', label: 'Downloads', icon: 'download', mod: offlinePg };
 const visiblePages = () => S.pinMode ? [OFFLINE_PAGE] : PAGES.filter((p) => p.id === 'chat' ? !!(S.state && S.state.config.chatEnabled) : p.id === 'ask' ? !!(S.state && S.state.config.aiOn) : true);
 const ctxApi = { S, load, user, config, go, renderView: () => route() };
-const modules = [offlinePg, dismissMod, reviewPg, home, library, quizzes, board, events, election, account, viewer, pay, chat, timetable, share, pushask, saved, rep, notify, cgpa, report, more, discuss, channels, scan, campus, verify];
+const modules = [offlinePg, guard, chatPics, dismissMod, reviewPg, home, library, quizzes, board, events, election, account, viewer, pay, chat, timetable, share, pushask, saved, rep, notify, cgpa, report, more, discuss, channels, scan, campus, verify];
 const actions = Object.assign({}, ...modules.map((m) => m.actions || {}), sponsorActions);
 
 /* ---------- chrome (header, notice, tabs, footer) ---------- */
@@ -105,6 +110,7 @@ function renderChrome() {
       <a class="brand" href="#/"><img src="/logo.png" alt=""><span class="name-wrap"><span class="name">${c.siteName}</span>${/^altidian$/i.test(c.siteName) ? html`<span class="was">formerly Exam Warriors</span>` : ''}</span></a>
       ${u ? html`<nav class="nav" aria-label="Main">${visiblePages().map((p) => html`<a href="#${p.path}" class="${cur === p.id ? 'on' : ''}" ${cur === p.id ? raw('aria-current="page"') : ''}>${icon(p.icon, 18)}${p.label}</a>`)}</nav>` : html`<span></span>`}
       <div class="top-end">
+        ${u && u.staff ? html`<a class="icon-btn admin-btn" href="/admin" aria-label="Admin tools" title="Admin tools">${icon('shield', 19)}</a>` : ''}
         <button class="icon-btn" data-action="theme" type="button" aria-label="Switch light and dark mode">${icon('moon', 19)}</button>
         ${u ? html`<a class="avatar-link" href="#/profile" aria-label="Your profile (${u.username})">${avatar(u.username, u.avatarId)}</a>` : ''}
       </div>
@@ -156,6 +162,7 @@ async function route() {
   else if (path === '/share') page = share;
   else if (path === '/saved') page = saved;
   else if (path === '/offline') page = offlinePg.page;
+  else if (path === '/rules') page = guard.rules;
   else if (path === '/campus') page = campus;
   else if (path === '/verify' || path.startsWith('/verify/')) { page = verify; params = { code: path.slice(8) }; }
   else if (path === '/rep') page = rep;
@@ -175,6 +182,8 @@ async function route() {
   const isAuthPage = ['/login', '/register', '/forgot'].includes(path);
   // Opened with the offline PIN: only the downloads are reachable.
   if (S.pinMode && user() && !(path === '/offline' || path === '/saved' || path.startsWith('/quiz/'))) { go('/offline'); return; }
+  // Everyone agrees to the student rules once (and again when the rules change) before using the app.
+  if (user() && !S.offline && !S.pinMode && (user().rulesV || 0) < guard.RULES_V && path !== '/rules') { go('/rules'); return; }
   const isPublic = path === '/verify' || path.startsWith('/verify/'); // anyone may check a receipt
   if (!user() && !isAuthPage && !isPublic) { // logged-out visitors always land on the login page first
     go(path === '/' ? '/login' : '/login?next=' + encodeURIComponent(full));
@@ -254,7 +263,11 @@ idle.watch(idleCheck);
 // A quiet ping once a minute keeps the offline banner honest; it does not count as activity.
 async function heartbeat() {
   if (!S.state || !S.state.user) return;
-  try { await api('GET', '/api/ping'); if (S.offline) { load().then(route).catch(() => {}); } }
+  try {
+    await api('GET', '/api/ping'); if (S.offline) { load().then(route).catch(() => {}); return; }
+    // Signed out from another place (too many devices, or an admin signed the account out)? Show it now, not at the next tap.
+    const me = await api('GET', '/api/me'); if (!me.user && S.state && S.state.user) { await load(); route(); }
+  }
   catch (e) { if (e.status === 0 && !S.offline) { S.offline = true; renderChrome(); if (/^#\/login/.test(location.hash)) route(); } }
 }
 setInterval(heartbeat, 60000);
