@@ -1,7 +1,7 @@
 /* Altidian service worker: installs the app, keeps it opening on a poor connection,
    serves study files a student saved for offline reading, and shows push notifications.
    Pages are always fetched fresh when online. Account and quiz data (/api) is never saved. */
-const CACHE = 'altidian-shell-v56';
+const CACHE = 'altidian-shell-v57';
 const OFFLINE = 'altidian-offline-v1'; // files saved by students; managed by the page, never wiped here
 const SHELL = ['/', '/logo.png', '/logo-full.png', '/js/splash.js', '/js/fonts.js', '/icon-192.png'];
 
@@ -21,7 +21,7 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin) return; // fonts etc. go straight to the network
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin')) return; // never save account, quiz or admin data
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin') || url.pathname.startsWith('/chat-img/')) return; // never save account, quiz, admin data or private chat pictures
 
   if (url.pathname.startsWith('/files/')) { // saved files: the network first, the saved copy when there is no network
     e.respondWith(fetch(req).catch(() => caches.open(OFFLINE).then((c) => c.match(url.pathname)).then((hit) => hit || Response.error())));
