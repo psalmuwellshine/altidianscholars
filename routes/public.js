@@ -16,12 +16,14 @@ const { HttpError } = H;
 const qHash = (q) => H.sha(String(q.q)).slice(0, 10); // follows a question even if the quiz is reordered
 
 module.exports = function registerPublic({ route, store, send, userOf, fileTypes, stats }) {
-  const publicUser = (u) => ({ id: u.id, username: u.username, createdAt: u.createdAt || null, facultyId: u.facultyId || '', departmentId: u.departmentId || '', level: u.level || 0, rep: u.rep || null, avatarId: u.avatarId || '', paidUntil: u.paidUntil || '' });
+  const publicUser = (u) => ({ id: u.id, username: u.username, createdAt: u.createdAt || null, facultyId: u.facultyId || '', departmentId: u.departmentId || '', level: u.level || 0, rep: u.rep || null, avatarId: u.avatarId || '', paidUntil: u.paidUntil || '', rulesV: u.rulesV || 0, staff: u.staff && Array.isArray(u.staff.perms) && u.staff.perms.length ? { perms: u.staff.perms, title: u.staff.title || '' } : null });
+  const Dev = require('../lib/devices')(store);
+  const RULES_VERSION = 1; // raise this when the student rules change, and every student is asked to accept them again
   const AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
   const MAX_AVATAR = 400 * 1024;
 
-  async function startSession(req, res, user, extra) {
-    return Object.assign({ 'Set-Cookie': H.makeCookie(req, 'ew_user', 'user', user.id, user.sv || 0, H.USER_SESSION_DAYS * 86400) }, extra || {});
+  async function startSession(req, res, user, extra, opts) {
+    return Object.assign({ 'Set-Cookie': await Dev.cookieFor(req, user, opts) }, extra || {});
   }
 
   // A guest who logs in or registers keeps the scores they earned on this device.
@@ -79,6 +81,7 @@ module.exports = function registerPublic({ route, store, send, userOf, fileTypes
     ]);
     const academics = await Ac.loadAcademics(store);
     const user = await userOf(req);
+    const kicked = !user && !!req._kicked;
     const dev = String(ctx.query.get('device') || '');
     const meId = user ? user.id : (H.okDevice(dev) ? dev : '');
 
@@ -108,11 +111,15 @@ module.exports = function registerPublic({ route, store, send, userOf, fileTypes
         .sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0))
         .map((m) => {
           const open = D.hasAccess(user, m);
+          // An "App only" note shows its title, but its content opens only inside the Altidian Android app.
+          const needApp = open && !!m.appOnly && !!config.appEnforce && !H.isApp(req) && !H.isAdmin(req);
+          const show = open && !needApp;
           // A locked item still shows its title and price, but none of its content.
           return {
             id: m.id, title: m.title, course: m.course, kind: m.kind, pinned: !!m.pinned, addedAt: m.addedAt, ...(m.byName ? { by: m.byName } : {}),
-            note: open ? m.note || '' : '', link: open ? m.link || '' : '', fileId: open ? m.fileId || '' : '', fileName: open ? m.fileName || '' : '',
+            note: show ? m.note || '' : '', link: show ? m.link || '' : '', fileId: show ? m.fileId || '' : '', fileName: show ? m.fileName || '' : '',
             ...(m.paid ? { paid: true, price: m.price, locked: !open } : {}),
+            ...(needApp ? { needApp: true } : {}),
           };
         }),
       campus: visibleAll.filter((m) => m.scope && campusAudience(m)).sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0))
@@ -140,6 +147,7 @@ module.exports = function registerPublic({ route, store, send, userOf, fileTypes
         : [],
       stats: { materials: visibleMaterials.length, quizzes: visibleQuizzes.length, students: users.filter((u) => !u.disabled).length },
       user: user ? publicUser(user) : null,
+      ...(kicked ? { kicked: true } : {}),
       me,
     });
   });
@@ -169,6 +177,9 @@ module.exports = function registerPublic({ route, store, send, userOf, fileTypes
     if (!allowed) return send(res, 404, 'Not found', { 'Content-Type': 'text/plain' });
     if (m.paid && !H.isAdmin(req) && !D.hasAccess(await userOf(req), m)) {
       return send(res, 403, 'This file is locked. Open Altidian and unlock it first.', { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    }
+    if (m.appOnly && !H.isApp(req) && !H.isAdmin(req) && (await D.loadConfig(store)).appEnforce) {
+      return send(res, 403, 'This note opens only in the Altidian app.', { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
     }
     // Paid files are view-only: only Altidian's own viewer asks for them (it sends this header).
     // Typing the address into a browser, or a download link, gets nothing.
@@ -239,8 +250,26 @@ module.exports = function registerPublic({ route, store, send, userOf, fileTypes
     send(res, 200, { message: 'Welcome back, ' + user.username + '!', user: publicUser(user) }, await startSession(req, res, user));
   });
 
+  // The student agrees to the Altidian rules (they are asked again when the rules change).
+  route('POST', '/api/user/accept-rules', { limit: ['rules', 30, 60 * 60 * 1000] }, async (req, res) => {
+    const user = await userOf(req); if (!user) throw new HttpError(401, 'Please log in.');
+    user.rulesV = RULES_VERSION; user.rulesAt = Date.now(); await store.put('users', user);
+    send(res, 200, { ok: true, user: publicUser(user) });
+  });
+  route('GET', '/api/user/devices', {}, async (req, res) => {
+    const user = await userOf(req); if (!user) throw new HttpError(401, 'Please log in.');
+    const cur = H.readSession(req, 'ew_user', 'user'); const max = Math.floor(Number((await D.loadConfig(store)).maxDevices)) || 0;
+    send(res, 200, { max, devices: (user.devices || []).map((d) => ({ id: d.id, label: d.label || 'Device', at: d.at, here: !!cur && cur.did === d.id })).reverse() });
+  });
+  route('POST', '/api/user/devices/signout-others', { limit: ['devout', 20, 60 * 60 * 1000] }, async (req, res) => {
+    const user = await userOf(req); if (!user) throw new HttpError(401, 'Please log in.');
+    const cur = H.readSession(req, 'ew_user', 'user');
+    user.devices = (user.devices || []).filter((d) => cur && cur.did === d.id); await store.put('users', user);
+    send(res, 200, { ok: true });
+  });
+
   route('POST', '/api/logout', {}, async (req, res) => {
-    send(res, 200, { ok: true }, { 'Set-Cookie': H.clearCookie('ew_user') });
+    send(res, 200, { ok: true }, { 'Set-Cookie': [H.clearCookie('ew_user'), H.clearCookie('ew_staff')] });
   });
 
   route('GET', '/api/me', {}, async (req, res) => {
@@ -311,7 +340,7 @@ module.exports = function registerPublic({ route, store, send, userOf, fileTypes
     }
     if (!changes.length) throw new HttpError(400, 'There is nothing to change yet.');
     await store.put('users', user);
-    send(res, 200, { message: 'Saved: ' + changes.join(', ') + '.', user: publicUser(user) }, reissue ? await startSession(req, res, user) : {});
+    send(res, 200, { message: 'Saved: ' + changes.join(', ') + '.', user: publicUser(user) }, reissue ? await startSession(req, res, user, null, { fresh: true }) : {});
   });
 
   /* ---------- profile ---------- */

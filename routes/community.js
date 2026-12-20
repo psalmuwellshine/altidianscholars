@@ -54,8 +54,8 @@ module.exports = function registerCommunity({ route, store, send, userOf, push }
     if (s && s.uid === u.id) await push.remove(e);
     send(res, 200, { ok: true });
   });
-  route('GET', '/api/admin/push/stats', A, async (req, res) => send(res, 200, Object.assign(await push.stats(), { dry: push.dry })));
-  route('POST', '/api/admin/push/send', { admin: true, limit: ['pushsend', 30, 60 * 60 * 1000] }, async (req, res, ctx) => {
+  route('GET', '/api/admin/push/stats', { admin: 'push' }, async (req, res) => send(res, 200, Object.assign(await push.stats(), { dry: push.dry })));
+  route('POST', '/api/admin/push/send', { admin: 'push', limit: ['pushsend', 30, 60 * 60 * 1000] }, async (req, res, ctx) => {
     const b = ctx.body; const title = clean(b.title, 80); const body = clean(b.body, 160);
     if (!title) throw new HttpError(400, 'Add a title for the notification.');
     const aud = {};
@@ -151,12 +151,12 @@ module.exports = function registerCommunity({ route, store, send, userOf, push }
     return mats.filter((m) => m.status === 'pending' && (!scope || Cl.courseInScope(byCode.get(m.course), scope))).sort((a, b) => a.addedAt - b.addedAt);
   };
   const readReview = (b) => { if (!['approve', 'reject'].includes(b.action)) throw new HttpError(400, 'Choose approve or reject.'); return b.action; };
-  route('GET', '/api/admin/uploads', A, async (req, res) => {
+  route('GET', '/api/admin/uploads', { admin: 'uploads' }, async (req, res) => {
     const acad = await Ac.loadAcademics(store);
     const recent = (await store.list('materials')).filter((m) => m.by && m.status && m.status !== 'pending').sort((a, b) => (b.approvedAt || b.addedAt) - (a.approvedAt || a.addedAt)).slice(0, 30);
     send(res, 200, { pending: (await pendingFor(null)).map((m) => uploadRow(m, acad)), recent: recent.map((m) => uploadRow(m, acad)) });
   });
-  route('POST', '/api/admin/uploads/:id/review', A, async (req, res, ctx) => { await review(ctx.params[0], readReview(ctx.body), ctx.body.reason, { admin: true }); send(res, 200, { ok: true }); });
+  route('POST', '/api/admin/uploads/:id/review', { admin: 'uploads' }, async (req, res, ctx) => { await review(ctx.params[0], readReview(ctx.body), ctx.body.reason, { admin: true }); send(res, 200, { ok: true }); });
 
   /* ================= class reps ================= */
   route('POST', '/api/admin/users/:id/rep', A, async (req, res, ctx) => {
@@ -255,18 +255,18 @@ module.exports = function registerCommunity({ route, store, send, userOf, push }
     if (t && !t.uid && t.departmentId === scope.departmentId && (t.level || 0) === scope.level) await store.del('timetable', t.id);
     send(res, 200, { ok: true });
   });
-  route('GET', '/api/admin/timetable', A, async (req, res) => {
+  route('GET', '/api/admin/timetable', { admin: 'notices' }, async (req, res) => {
     const list = (await store.list('timetable')).filter((t) => !t.uid).sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.day || 0) - (b.day || 0));
     send(res, 200, list);
   });
-  route('POST', '/api/admin/timetable', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/timetable', { admin: 'notices' }, async (req, res, ctx) => {
     const doc = readEntry(ctx.body); const acad = await Ac.loadAcademics(store);
     if (ctx.body.departmentId) { if (!acad.departments.some((d) => d.id === ctx.body.departmentId)) throw new HttpError(400, 'Choose a department from the list.'); doc.departmentId = ctx.body.departmentId; }
     if (ctx.body.level) { const l = Number(ctx.body.level); if (!Ac.LEVELS.includes(l)) throw new HttpError(400, 'Choose a level from the list.'); doc.level = l; }
     doc.byName = 'Admin';
     await store.put('timetable', doc); announceEntry(doc, audienceOfScope(doc.departmentId ? { departmentId: doc.departmentId, level: doc.level || 0 } : { level: doc.level || 0 })); send(res, 200, { ok: true });
   });
-  route('DELETE', '/api/admin/timetable/:id', A, async (req, res, ctx) => { await store.del('timetable', ctx.params[0]); send(res, 200, { ok: true }); });
+  route('DELETE', '/api/admin/timetable/:id', { admin: 'notices' }, async (req, res, ctx) => { await store.del('timetable', ctx.params[0]); send(res, 200, { ok: true }); });
   // Students keep their own private entries too (revision slots, a test the lecturer announced in class).
   route('POST', '/api/timetable/mine', { limit: ['mytt', 60, 60 * 60 * 1000] }, async (req, res, ctx) => {
     const u = await need(req);
@@ -326,18 +326,18 @@ module.exports = function registerCommunity({ route, store, send, userOf, push }
     await store.put('reports', doc);
     send(res, 200, { ok: true });
   });
-  route('GET', '/api/admin/reports', A, async (req, res) => {
+  route('GET', '/api/admin/reports', { admin: 'moderation' }, async (req, res) => {
     const all = (await store.list('reports')).sort((a, b) => b.at - a.at);
     send(res, 200, { open: all.filter((r) => r.status === 'open').reverse(), done: all.filter((r) => r.status !== 'open').slice(0, 30) });
   });
-  route('POST', '/api/admin/reports/:id/resolve', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/reports/:id/resolve', { admin: 'moderation' }, async (req, res, ctx) => {
     const r = await store.get('reports', ctx.params[0]);
     if (!r) throw new HttpError(404, 'Report not found.');
     r.status = 'resolved'; r.note = clean(ctx.body.note, 200); r.resolvedAt = Date.now(); await store.put('reports', r);
     push.later({ audience: { uid: r.uid }, type: 'direct', title: 'Thanks for your report', body: (r.refTitle || 'Your report') + (r.note ? ' · ' + r.note : ' · We looked into it.'), url: '/' });
     send(res, 200, { ok: true });
   });
-  route('DELETE', '/api/admin/reports/:id', A, async (req, res, ctx) => { await store.del('reports', ctx.params[0]); send(res, 200, { ok: true }); });
+  route('DELETE', '/api/admin/reports/:id', { admin: 'moderation' }, async (req, res, ctx) => { await store.del('reports', ctx.params[0]); send(res, 200, { ok: true }); });
 
   /* ================= exam reminders ================= */
   const lagosToday = () => D.lagosDate(Date.now());

@@ -66,7 +66,7 @@ module.exports = function registerPasskey({ route, store, send, userOf }) {
     if (!user) throw new HttpError(401, 'This account no longer exists.');
     if (user.disabled) throw new HttpError(403, 'This account has been disabled. Please contact an Altidian admin.');
     user.lastLoginAt = Date.now(); await store.put('users', user);
-    send(res, 200, { ok: true }, { 'Set-Cookie': H.makeCookie(req, 'ew_user', 'user', user.id, user.sv || 0, H.USER_SESSION_DAYS * 86400) });
+    send(res, 200, { ok: true }, { 'Set-Cookie': await require('../lib/devices')(store).cookieFor(req, user) });
   });
 
   route('GET', '/api/passkey/list', {}, async (req, res, ctx) => {

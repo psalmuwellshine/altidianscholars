@@ -30,7 +30,8 @@ module.exports = function registerBackup({ route, store, send }) {
 
   // Every uploaded file (PDFs, images, profile photos) in one zip, sent a file at a time.
   route('GET', '/api/admin/backup/files', { admin: true, limit: ['backup', 20, 15 * 60 * 1000] }, async (req, res) => {
-    const ids = await store.listFileIds();
+    const chatPics = new Set((await store.list('chatimg')).map((d) => d.id));
+    const ids = (await store.listFileIds()).filter((id) => !chatPics.has(id));
     res.writeHead(200, { ...NO_STORE, 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="altidian-files-backup-' + stamp() + '.zip"' });
     const write = (buf) => new Promise((resolve, reject) => {
       if (res.destroyed || res.writableEnded) return reject(new Error('download cancelled'));

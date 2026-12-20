@@ -21,7 +21,7 @@ const csvCell = (v) => {
 };
 const csv = (rows) => rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 
-module.exports = function registerAdmin({ route, store, send, push }) {
+module.exports = function registerAdmin({ route, store, send, push, userOf }) {
   const A = { admin: true };
 
   // A WhatsApp number (0815 117 9933, +234 815 117 9933) or a WhatsApp link, saved as a wa.me link.
@@ -45,6 +45,12 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     if (!Number.isInteger(n) || n < (allowBlank ? 0 : 1) || n > 1000000) throw new HttpError(400, 'Enter the ' + what + ' in naira as a whole number, like 500.');
     return n;
   }
+  // Staff helpers cannot change prices or paid status: they keep whatever the item already has.
+  function lockMoney(req, b, existing) {
+    if (!req.staffUser) return;
+    b.paid = !!(existing && existing.paid); b.price = existing && existing.paid ? existing.price : '';
+    b.appOnly = !!(existing && existing.appOnly);
+  }
   // Marks a material or quiz as paid (with its own price) or free.
   function readPaid(b, doc) {
     if (bool(b.paid)) { doc.paid = true; doc.price = wholeNaira(b.price, 'price'); }
@@ -60,11 +66,27 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     H.clearFails('adminlogin', 'all');
     send(res, 200, { ok: true }, { 'Set-Cookie': H.makeCookie(req, 'ew_admin', 'admin', 'admin', 0, H.ADMIN_SESSION_HOURS * 3600) });
   });
-  route('POST', '/api/admin/logout', {}, async (req, res) => send(res, 200, { ok: true }, { 'Set-Cookie': H.clearCookie('ew_admin') }));
-  route('GET', '/api/admin/me', {}, async (req, res) => send(res, 200, { admin: H.isAdmin(req), configured: !!H.ADMIN_PASSWORD, storage: store.kind }));
+  route('POST', '/api/admin/logout', {}, async (req, res) => send(res, 200, { ok: true }, { 'Set-Cookie': [H.clearCookie('ew_admin'), H.clearCookie('ew_staff')] }));
+  // A student admin enters their admin code here. Five wrong tries lock that account's admin tools for 15 minutes.
+  route('POST', '/api/admin/unlock', { limit: ['staffcode', 20, 15 * 60 * 1000] }, async (req, res, ctx) => {
+    const u = await userOf(req);
+    if (!u || !u.staff || !u.staff.codeHash) throw new HttpError(403, 'No admin code is set for this account. Ask the main admin.');
+    if (H.tooManyFails('staffcode', u.id, 5)) throw new HttpError(429, 'Too many wrong codes. Admin tools are locked for 15 minutes.');
+    const code = typeof ctx.body.code === 'string' ? ctx.body.code.trim() : '';
+    if (!code || !(await H.checkPassword(u.staff.codeHash, code)).ok) { H.noteFail('staffcode', u.id, 15 * 60 * 1000); throw new HttpError(401, 'That code is not right.'); }
+    H.clearFails('staffcode', u.id);
+    send(res, 200, { ok: true }, { 'Set-Cookie': H.makeCookie(req, 'ew_staff', 'staff', u.id, u.staff.codeV || 0, H.ADMIN_SESSION_HOURS * 3600) });
+  });
+  route('POST', '/api/admin/lock', {}, async (req, res) => send(res, 200, { ok: true }, { 'Set-Cookie': H.clearCookie('ew_staff') }));
+  route('GET', '/api/admin/me', {}, async (req, res) => {
+    const master = H.isAdmin(req);
+    const u = master ? null : await userOf(req);
+    const staff = u && u.staff && Array.isArray(u.staff.perms) && u.staff.perms.length ? { perms: u.staff.perms, title: u.staff.title || '', username: u.username, hasCode: !!u.staff.codeHash, locked: !H.staffUnlocked(req, u) } : null;
+    send(res, 200, { admin: master || !!staff, master, staff, configured: !!H.ADMIN_PASSWORD, storage: store.kind });
+  });
 
   /* ---------- overview ---------- */
-  route('GET', '/api/admin/overview', A, async (req, res) => {
+  route('GET', '/api/admin/overview', { admin: 'analytics' }, async (req, res) => {
     const [users, scores, quizzes, materials, events] = await Promise.all([
       store.list('users'), store.list('scores'), store.list('quizzes'), store.list('materials'), store.list('events'),
     ]);
@@ -99,13 +121,14 @@ module.exports = function registerAdmin({ route, store, send, push }) {
       attempts: D.historyOf(rec).length || p.done,
     };
   };
-  route('GET', '/api/admin/users', A, async (req, res) => {
+  route('GET', '/api/admin/users', { admin: 'students' }, async (req, res) => {
     const [users, scores, quizzes] = await Promise.all([store.list('users'), store.list('scores'), store.list('quizzes')]);
     const ids = new Set(quizzes.map((q) => q.id));
     const byId = new Map(scores.map((s) => [s.id, s]));
-    send(res, 200, users.map((u) => userRow(u, byId.get(u.id), ids)).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)));
+    const noMoney = (r) => (req.staffUser ? Object.assign(r, { paidUntil: '', unlocked: [], unlockedCount: 0 }) : r); // paid access is not for staff
+    send(res, 200, users.map((u) => noMoney(userRow(u, byId.get(u.id), ids))).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)));
   });
-  route('GET', '/api/admin/users/:id', A, async (req, res, ctx) => {
+  route('GET', '/api/admin/users/:id', { admin: 'students' }, async (req, res, ctx) => {
     const user = await store.get('users', ctx.params[0]);
     if (!user) throw new HttpError(404, 'Student not found.');
     const [quizzes, scores, users, courses] = await Promise.all([store.list('quizzes'), store.list('scores'), store.list('users'), store.list('courses')]);
@@ -125,9 +148,10 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     await store.put('users', user);
     send(res, 200, { ok: true });
   });
-  route('POST', '/api/admin/users/:id/disable', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/users/:id/disable', { admin: 'students' }, async (req, res, ctx) => {
     const user = await store.get('users', ctx.params[0]);
     if (!user) throw new HttpError(404, 'Student not found.');
+    if (req.staffUser && (user.staff || user.id === req.staffUser.id)) throw new HttpError(403, 'Only the main admin can switch an admin account off.');
     user.disabled = bool(ctx.body.disabled);
     user.sv = (user.sv || 0) + 1;
     await store.put('users', user);
@@ -179,7 +203,7 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     if (gained.length) push.later({ audience: { uid: user.id }, type: 'direct', title: 'Access unlocked', body: gained.slice(0, 3).join(', ') + (gained.length > 3 ? ' and more' : ''), url: '/#/receipts' });
     send(res, 200, { ok: true, paidUntil: user.paidUntil, unlocked: user.unlocked.length });
   });
-  route('DELETE', '/api/admin/users/:id/avatar', A, async (req, res, ctx) => {
+  route('DELETE', '/api/admin/users/:id/avatar', { admin: 'students' }, async (req, res, ctx) => {
     const user = await store.get('users', ctx.params[0]);
     if (!user) throw new HttpError(404, 'Student not found.');
     if (user.avatarId) { await store.delFile(user.avatarId); user.avatarId = ''; user.avatarType = ''; await store.put('users', user); }
@@ -187,7 +211,7 @@ module.exports = function registerAdmin({ route, store, send, push }) {
   });
 
   /* ---------- faculties, departments, courses ---------- */
-  route('GET', '/api/admin/academics', A, async (req, res) => {
+  route('GET', '/api/admin/academics', { admin: 'any' }, async (req, res) => {
     const [acad, users] = await Promise.all([Ac.loadAcademics(store), store.list('users')]);
     const count = (k, id) => users.filter((u) => u[k] === id).length;
     send(res, 200, {
@@ -196,14 +220,14 @@ module.exports = function registerAdmin({ route, store, send, push }) {
       courses: acad.courses,
     });
   });
-  route('POST', '/api/admin/faculties', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/faculties', { admin: 'academics' }, async (req, res, ctx) => {
     const name = clean(ctx.body.name, 90);
     if (!name) throw new HttpError(400, 'Add a faculty name.');
     if ((await store.list('faculties')).some((f) => f.name.toLowerCase() === name.toLowerCase())) throw new HttpError(400, 'That faculty already exists.');
     const doc = { id: newId(), name }; await store.put('faculties', doc);
     send(res, 200, { ok: true, id: doc.id });
   });
-  route('PUT', '/api/admin/faculties/:id', A, async (req, res, ctx) => {
+  route('PUT', '/api/admin/faculties/:id', { admin: 'academics' }, async (req, res, ctx) => {
     const f = await store.get('faculties', ctx.params[0]);
     if (!f) throw new HttpError(404, 'Faculty not found.');
     const name = clean(ctx.body.name, 90);
@@ -211,7 +235,7 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     f.name = name; await store.put('faculties', f);
     send(res, 200, { ok: true });
   });
-  route('DELETE', '/api/admin/faculties/:id', A, async (req, res, ctx) => {
+  route('DELETE', '/api/admin/faculties/:id', { admin: 'academics' }, async (req, res, ctx) => {
     const id = ctx.params[0];
     if ((await store.list('departments')).some((d) => d.facultyId === id)) throw new HttpError(400, 'Remove or move this faculty\'s departments first.');
     if ((await store.list('users')).some((u) => u.facultyId === id)) throw new HttpError(400, 'Students are still registered under this faculty.');
@@ -229,11 +253,11 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     if (dup) throw new HttpError(400, 'That department already exists in this faculty.');
     return { id: existing ? existing.id : newId(), name, facultyId, maxLevel };
   }
-  route('POST', '/api/admin/departments', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/departments', { admin: 'academics' }, async (req, res, ctx) => {
     const d = await readDept(ctx.body, null); await store.put('departments', d);
     send(res, 200, { ok: true, id: d.id });
   });
-  route('PUT', '/api/admin/departments/:id', A, async (req, res, ctx) => {
+  route('PUT', '/api/admin/departments/:id', { admin: 'academics' }, async (req, res, ctx) => {
     const cur = await store.get('departments', ctx.params[0]);
     if (!cur) throw new HttpError(404, 'Department not found.');
     const d = await readDept(ctx.body, cur);
@@ -241,7 +265,7 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     await store.put('departments', d);
     send(res, 200, { ok: true });
   });
-  route('DELETE', '/api/admin/departments/:id', A, async (req, res, ctx) => {
+  route('DELETE', '/api/admin/departments/:id', { admin: 'academics' }, async (req, res, ctx) => {
     const id = ctx.params[0];
     if ((await store.list('users')).some((u) => u.departmentId === id)) throw new HttpError(400, 'Students are registered in this department.');
     for (const c of await store.list('courses')) {
@@ -251,7 +275,7 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     send(res, 200, { ok: true });
   });
   // Faculties and departments from a list: faculties that already exist are reused, the rest are created.
-  route('POST', '/api/admin/academics/import', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/academics/import', { admin: 'academics' }, async (req, res, ctx) => {
     const groups = Array.isArray(ctx.body && ctx.body.groups) ? ctx.body.groups.slice(0, 40) : [];
     const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\b(faculty|of|and|the)\b/g, ' ').replace(/\s+/g, ' ').trim();
     const facs = await store.list('faculties'); const deps = await store.list('departments');
@@ -284,12 +308,12 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     if (ids.some((id) => !deps.some((d) => d.id === id))) throw new HttpError(400, 'One of the departments is not valid.');
     return { id: existing ? existing.id : newId(), code, name: clean(b.name, 90), level, departmentIds: ids };
   }
-  route('POST', '/api/admin/courses', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/courses', { admin: 'academics' }, async (req, res, ctx) => {
     const c = await readCourse(ctx.body, null); await store.put('courses', c);
     send(res, 200, { ok: true, id: c.id });
   });
   // Many courses at once (from a registration form): new codes are created, existing codes are linked to this department.
-  route('POST', '/api/admin/courses/bulk', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/courses/bulk', { admin: 'academics' }, async (req, res, ctx) => {
     const b = ctx.body || {}; const dep = await store.get('departments', String(b.departmentId || ''));
     if (!dep) throw new HttpError(400, 'Choose the department these courses belong to.');
     const list = Array.isArray(b.courses) ? b.courses.slice(0, 120) : [];
@@ -313,7 +337,7 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     }
     send(res, 200, { ok: true, added, linked, same, bad });
   });
-  route('PUT', '/api/admin/courses/:id', A, async (req, res, ctx) => {
+  route('PUT', '/api/admin/courses/:id', { admin: 'academics' }, async (req, res, ctx) => {
     const cur = await store.get('courses', ctx.params[0]);
     if (!cur) throw new HttpError(404, 'Course not found.');
     const c = await readCourse(ctx.body, cur);
@@ -324,7 +348,7 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     await store.put('courses', c);
     send(res, 200, { ok: true });
   });
-  route('DELETE', '/api/admin/courses/:id', A, async (req, res, ctx) => {
+  route('DELETE', '/api/admin/courses/:id', { admin: 'academics' }, async (req, res, ctx) => {
     const c = await store.get('courses', ctx.params[0]);
     if (!c) return send(res, 200, { ok: true });
     const used = (await store.list('materials')).some((m) => m.course === c.code) || (await store.list('quizzes')).some((q) => q.course === c.code);
@@ -379,7 +403,7 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     const doc = { id: existing ? existing.id : newId(), title, course, kind, addedAt: existing ? existing.addedAt : Date.now(), pinned: bool(b.pinned), hidden: bool(b.hidden) };
     if (scope !== 'course') { doc.scope = scope; if (departmentId) doc.departmentId = departmentId; if (facultyId) doc.facultyId = facultyId; }
     if (existing) ['by', 'byName', 'status', 'approvedAt', 'reason'].forEach((k) => { if (existing[k] !== undefined) doc[k] = existing[k]; });
-    if (scope === 'course') readPaid(b, doc); // campus documents are always free
+    if (scope === 'course') { readPaid(b, doc); if (doc.paid && bool(b.appOnly)) doc.appOnly = true; } // campus documents are always free
     if (note) doc.note = note;
     if (link) doc.link = link;
     let fileBuf = null; let dropFile = null;
@@ -405,11 +429,12 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     await store.put('materials', doc);
     if (dropFile) await store.delFile(dropFile);
   }
-  route('GET', '/api/admin/materials', A, async (req, res) => {
+  route('GET', '/api/admin/materials', { admin: 'content' }, async (req, res) => {
     const list = await store.list('materials');
     send(res, 200, list.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0)));
   });
-  route('POST', '/api/admin/materials', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/materials', { admin: 'content' }, async (req, res, ctx) => {
+    lockMoney(req, ctx.body, null);
     const r = await readMaterial(ctx.body, null);
     if (!r.doc.scope) await requireCourse(r.doc.course);
     await saveMaterial(r);
@@ -419,16 +444,18 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     }
     send(res, 200, { ok: true, id: r.doc.id });
   });
-  route('PUT', '/api/admin/materials/:id', A, async (req, res, ctx) => {
+  route('PUT', '/api/admin/materials/:id', { admin: 'content' }, async (req, res, ctx) => {
     const m = await store.get('materials', ctx.params[0]);
     if (!m) throw new HttpError(404, 'Resource not found.');
+    lockMoney(req, ctx.body, m);
     const r = await readMaterial(ctx.body, m);
     if (!r.doc.scope && r.doc.course !== m.course) await requireCourse(r.doc.course);
     await saveMaterial(r);
     send(res, 200, { ok: true });
   });
-  route('DELETE', '/api/admin/materials/:id', A, async (req, res, ctx) => {
+  route('DELETE', '/api/admin/materials/:id', { admin: 'content' }, async (req, res, ctx) => {
     const m = await store.get('materials', ctx.params[0]);
+    if (m && m.paid && req.staffUser) throw new HttpError(403, 'Only the main admin can delete a paid item.');
     if (m) { if (m.fileId) await store.delFile(m.fileId); await store.del('materials', m.id); }
     send(res, 200, { ok: true });
   });
@@ -539,27 +566,31 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     });
     return readPaid(b, { id: existing ? existing.id : newId(), title, course, questions, addedAt: existing ? existing.addedAt : Date.now(), hidden: bool(b.hidden) });
   }
-  route('GET', '/api/admin/quizzes', A, async (req, res) => {
+  route('GET', '/api/admin/quizzes', { admin: 'content' }, async (req, res) => {
     const [quizzes, scores] = await Promise.all([store.list('quizzes'), store.list('scores')]);
     const stats = D.quizStats(scores, quizzes);
     send(res, 200, quizzes.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0)).map((q) => Object.assign({}, q, { stats: stats[q.id] })));
   });
-  route('POST', '/api/admin/quizzes', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/quizzes', { admin: 'content' }, async (req, res, ctx) => {
+    lockMoney(req, ctx.body, null);
     const doc = readQuiz(ctx.body, null);
     await requireCourse(doc.course);
     await store.put('quizzes', doc);
     if (!doc.hidden && ctx.body.notify !== false) notifyCourse(doc.course, 'materials', 'New ' + doc.course + ' quiz', doc.title);
     send(res, 200, { ok: true, id: doc.id, count: doc.questions.length });
   });
-  route('PUT', '/api/admin/quizzes/:id', A, async (req, res, ctx) => {
+  route('PUT', '/api/admin/quizzes/:id', { admin: 'content' }, async (req, res, ctx) => {
     const q = await store.get('quizzes', ctx.params[0]);
     if (!q) throw new HttpError(404, 'Quiz not found.');
+    lockMoney(req, ctx.body, q);
     const doc = readQuiz(ctx.body, q);
     if (doc.course !== q.course) await requireCourse(doc.course);
     await store.put('quizzes', doc);
     send(res, 200, { ok: true });
   });
-  route('DELETE', '/api/admin/quizzes/:id', A, async (req, res, ctx) => {
+  route('DELETE', '/api/admin/quizzes/:id', { admin: 'content' }, async (req, res, ctx) => {
+    const q0 = await store.get('quizzes', ctx.params[0]);
+    if (q0 && q0.paid && req.staffUser) throw new HttpError(403, 'Only the main admin can delete a paid item.');
     await store.del('quizzes', ctx.params[0]);
     send(res, 200, { ok: true });
   });
@@ -584,39 +615,70 @@ module.exports = function registerAdmin({ route, store, send, push }) {
     if (existing && existing.by) { doc.by = existing.by; doc.byName = existing.byName; }
     return doc;
   }
-  route('GET', '/api/admin/events', A, async (req, res) => {
+  route('GET', '/api/admin/events', { admin: 'notices' }, async (req, res) => {
     const list = await store.list('events');
     send(res, 200, list.sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || ''))));
   });
-  route('POST', '/api/admin/events', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/events', { admin: 'notices' }, async (req, res, ctx) => {
     const doc = readEvent(ctx.body, null);
     await store.put('events', doc);
     if (ctx.body.notify !== false) push.later({ audience: { departmentIds: doc.departmentId ? [doc.departmentId] : [], level: doc.level || 0 }, type: 'events', title: doc.title, body: doc.date + (doc.time ? ' · ' + doc.time : '') + (doc.location ? ' · ' + doc.location : ''), url: '/#/events' });
     send(res, 200, { ok: true, id: doc.id });
   });
-  route('PUT', '/api/admin/events/:id', A, async (req, res, ctx) => {
+  route('PUT', '/api/admin/events/:id', { admin: 'notices' }, async (req, res, ctx) => {
     const e = await store.get('events', ctx.params[0]);
     if (!e) throw new HttpError(404, 'Event not found.');
     await store.put('events', readEvent(ctx.body, e));
     send(res, 200, { ok: true });
   });
-  route('DELETE', '/api/admin/events/:id', A, async (req, res, ctx) => {
+  route('DELETE', '/api/admin/events/:id', { admin: 'notices' }, async (req, res, ctx) => {
     await store.del('events', ctx.params[0]);
     send(res, 200, { ok: true });
   });
 
   /* ---------- announcement banner ---------- */
-  route('GET', '/api/admin/notice', A, async (req, res) => {
+  route('GET', '/api/admin/notice', { admin: 'notices' }, async (req, res) => {
     const n = await store.get('settings', 'notice');
     send(res, 200, { text: (n && n.text) || '', level: (n && n.level) || 'info' });
   });
-  route('PUT', '/api/admin/notice', A, async (req, res, ctx) => {
+  route('PUT', '/api/admin/notice', { admin: 'notices' }, async (req, res, ctx) => {
     const text = clean(ctx.body.text, 240);
     const level = LEVELS.includes(ctx.body.level) ? ctx.body.level : 'info';
     if (!text) { await store.del('settings', 'notice'); return send(res, 200, { ok: true, text: '', level }); }
     await store.put('settings', { id: 'notice', text, level, at: Date.now() });
     if (bool(ctx.body.push)) push.later({ audience: {}, type: 'notices', title: 'Announcement', body: text, url: '/' });
     send(res, 200, { ok: true, text, level });
+  });
+
+  /* ---------- staff: students with limited admin powers ---------- */
+  const PERMS = { analytics: 'Overview, analytics and sign-up progress (no money figures)', students: 'See students and switch accounts off or on (no passwords, deletions or paid access)', content: 'Notes, quizzes and campus documents (cannot set prices)', academics: 'Faculties, departments and courses', notices: 'Notice banner, events, timetables and scheduled posts', uploads: 'Review notes students send in', moderation: 'Chat moderation, reports and leaderboard clean-up', push: 'Send push notifications to students' };
+  route('GET', '/api/admin/staff', A, async (req, res) => {
+    const users = await store.list('users');
+    send(res, 200, { perms: PERMS, staff: users.filter((u) => u.staff && Array.isArray(u.staff.perms)).map((u) => ({ id: u.id, username: u.username, perms: u.staff.perms, title: u.staff.title || '', hasCode: !!u.staff.codeHash, since: u.staff.at || 0, deptId: u.departmentId || '', level: u.level || 0 })) });
+  });
+  route('POST', '/api/admin/staff', A, async (req, res, ctx) => {
+    const name = clean(ctx.body.username, 60).toLowerCase();
+    const user = (await store.list('users')).find((u) => String(u.username).toLowerCase() === name);
+    if (!user) throw new HttpError(404, 'No student has that username.');
+    const perms = (Array.isArray(ctx.body.perms) ? ctx.body.perms : []).filter((p) => PERMS[p]);
+    if (!perms.length) throw new HttpError(400, 'Tick at least one thing this person may do.');
+    const prev = user.staff || {}; const code = typeof ctx.body.code === 'string' ? ctx.body.code.trim() : '';
+    if (!prev.codeHash && !code) throw new HttpError(400, 'Give this admin a code. They type it every time they open the admin tools.');
+    if (code && !/^[A-Za-z0-9]{6,20}$/.test(code)) throw new HttpError(400, 'The code must be 6 to 20 letters or numbers.');
+    user.staff = { perms: Array.from(new Set(perms)), title: clean(ctx.body.title, 30), at: prev.at || Date.now(), codeHash: prev.codeHash || '', codeV: prev.codeV || 0 };
+    if (code) { user.staff.codeHash = await H.hashPassword(code); user.staff.codeV = (prev.codeV || 0) + 1; } // a new code cancels every unlock at once
+    await store.put('users', user);
+    send(res, 200, { ok: true });
+  });
+  route('DELETE', '/api/admin/staff/:id', A, async (req, res, ctx) => {
+    const user = await store.get('users', ctx.params[0]);
+    if (user && user.staff) { delete user.staff; await store.put('users', user); }
+    send(res, 200, { ok: true });
+  });
+  route('GET', '/api/admin/audit', A, async (req, res) => {
+    const list = (await store.list('audit')).sort((a, b) => b.at - a.at);
+    for (const old of list.slice(1000)) await store.del('audit', old.id); // keep the newest 1000
+    send(res, 200, list.slice(0, 300));
   });
 
   /* ---------- site settings ---------- */
@@ -642,6 +704,10 @@ module.exports = function registerAdmin({ route, store, send, push }) {
       payBank: clean(b.payBank, 60), payAccountName: clean(b.payAccountName, 80), payNote: clean(b.payNote, 300),
       payAccountNumber: (() => { const n = String(b.payAccountNumber || '').replace(/\s+/g, ''); if (n && !/^\d{10}$/.test(n)) throw new HttpError(400, 'The account number must be 10 digits.'); return n; })(),
       paystackOn: bool(b.paystackOn),
+      maxDevices: (() => { if (b.maxDevices === undefined || b.maxDevices === '') return cur.maxDevices; const n = Number(b.maxDevices); if (!Number.isInteger(n) || n < 0 || n > 5) throw new HttpError(400, 'Devices per student must be a whole number from 0 to 5 (0 means no limit).'); return n; })(),
+      groupMax: (() => { if (b.groupMax === undefined || b.groupMax === '') return cur.groupMax; const n = Number(b.groupMax); if (!Number.isInteger(n) || n < 2 || n > 200) throw new HttpError(400, 'Study room size must be a whole number from 2 to 200.'); return n; })(),
+      appEnforce: bool(b.appEnforce),
+      appLink: (() => { const v = clean(b.appLink, 300); if (v && !isHttp(v)) throw new HttpError(400, 'The app link must start with http:// or https://.'); return v; })(),
       passPrice: wholeNaira(b.passPrice, 'semester pass price', true),
       passMin: (() => { if (b.passMin === undefined || b.passMin === '') return cur.passMin || 6; const n = Number(b.passMin); if (!Number.isInteger(n) || n < 1 || n > 200) throw new HttpError(400, 'The pass minimum must be a whole number from 1 to 200.'); return n; })(),
       passEnds: (() => { const d = String(b.passEnds || '').trim(); if (d && !isDate(d)) throw new HttpError(400, 'Pick a valid last day for the semester pass.'); return d; })(),
@@ -667,12 +733,12 @@ module.exports = function registerAdmin({ route, store, send, push }) {
   });
 
   /* ---------- leaderboard ---------- */
-  route('GET', '/api/admin/board', A, async (req, res) => {
+  route('GET', '/api/admin/board', { admin: 'moderation' }, async (req, res) => {
     const [users, scores, quizzes] = await Promise.all([store.list('users'), store.list('scores'), store.list('quizzes')]);
     const board = D.buildBoard(new Map(users.map((u) => [u.id, u])), scores, new Set(quizzes.map((q) => q.id)));
     send(res, 200, board.map((b, i) => ({ rank: i + 1, id: b.id, name: b.name, isUser: b.isUser, points: b.points, done: b.done })));
   });
-  route('DELETE', '/api/admin/board/:id', A, async (req, res, ctx) => {
+  route('DELETE', '/api/admin/board/:id', { admin: 'moderation' }, async (req, res, ctx) => {
     await store.del('scores', ctx.params[0]);
     send(res, 200, { ok: true });
   });

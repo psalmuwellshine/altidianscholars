@@ -4,6 +4,7 @@ const H = require('../lib/helpers');
 const D = require('../lib/domain');
 const Ac = require('../lib/academics');
 const C = require('../lib/chat');
+const { looksLike } = require('../lib/files');
 
 const { HttpError, clean, newId, bool } = H;
 
@@ -11,11 +12,12 @@ module.exports = function registerChat({ route, store, send, userOf, push }) {
   const chat = C.createChat(store);
 
   const state = async () => {
-    const [config, acad, customs] = await Promise.all([D.loadConfig(store), Ac.loadAcademics(store), store.list('chatrooms')]);
-    return { config, acad, customs: customs.sort((a, b) => String(a.name).localeCompare(String(b.name))) };
+    const [config, acad, customs, groups] = await Promise.all([D.loadConfig(store), Ac.loadAcademics(store), store.list('chatrooms'), store.list('groups')]);
+    return { config, acad, customs: customs.sort((a, b) => String(a.name).localeCompare(String(b.name))), groups };
   };
   const usersMap = async () => new Map((await store.list('users')).map((u) => [u.id, u]));
 
+  const isStaff = (u, req) => !!(u && u.staff && Array.isArray(u.staff.perms) && u.staff.perms.length && H.staffUnlocked(req, u)); // only after the admin code was entered in this browser
   const pubUser = (u) => ({ id: u.id, name: u.username, avatar: u.avatarId || '' });
   const blocked = (a, b) => (a.blocks || []).includes(b.id) || (b.blocks || []).includes(a.id);
 
@@ -36,7 +38,7 @@ module.exports = function registerChat({ route, store, send, userOf, push }) {
       const room = { id: roomId, name: other.username, kind: 'dm', desc: 'Personal chat', readOnly: false, other: pubUser(other) };
       return { user, st, room, other };
     }
-    const room = C.roomsFor(user, st.acad, st.customs).find((r) => r.id === roomId);
+    const room = C.roomsFor(user, st.acad, st.customs, st.groups).find((r) => r.id === roomId);
     if (!room) throw new HttpError(403, 'You do not have access to that room.');
     return { user, st, room };
   }
@@ -52,7 +54,7 @@ module.exports = function registerChat({ route, store, send, userOf, push }) {
   route('GET', '/api/chat/rooms', {}, async (req, res) => {
     const { user, st } = await gate(req);
     const users = await usersMap();
-    const rooms = C.roomsFor(user, st.acad, st.customs);
+    const rooms = C.roomsFor(user, st.acad, st.customs, st.groups);
     const out = [];
     for (const r of rooms) {
       const msgs = await chat.read(r.id); const last = msgs[msgs.length - 1];
@@ -115,7 +117,7 @@ module.exports = function registerChat({ route, store, send, userOf, push }) {
     const users = await usersMap();
     send(res, 200, {
       room, messages: msgs.map((m) => C.clientMsg(m, users)), online: chat.online(room.id),
-      canPost: !user.chatMuted && !room.readOnly && !(other && dmBlock(user, other)), blockedMsg: other ? dmBlock(user, other) : '',
+      canPost: !user.chatMuted && (!room.readOnly || isStaff(user, req)) && !(other && dmBlock(user, other)), blockedMsg: other ? dmBlock(user, other) : '', staff: isStaff(user, req) && (room.kind === 'general' || room.kind === 'custom'), adminOnly: !!room.readOnly,
       iBlocked: !!(other && (user.blocks || []).includes(other.id)), muted: !!user.chatMuted, me: user.id,
     });
   });
@@ -124,12 +126,15 @@ module.exports = function registerChat({ route, store, send, userOf, push }) {
   route('POST', '/api/chat/send', { limit: ['chatsend', 600, 10 * 60 * 1000] }, async (req, res, ctx) => {
     const { user, room, other } = await gate(req, ctx.body.room);
     if (user.chatMuted) throw new HttpError(403, 'An admin has muted you in chat.');
-    if (room.readOnly) throw new HttpError(403, 'Only admins can post in this room.');
+    // A staff member can choose to post as an admin in the General room and the admin-only rooms; everywhere else they are a student.
+    const asAdmin = isStaff(user, req) && (room.kind === 'general' || room.kind === 'custom') && (bool(ctx.body.asAdmin) || room.readOnly);
+    if (room.readOnly && !asAdmin) throw new HttpError(403, 'Only admins can post in this room.');
     if (other) { const why = dmBlock(user, other); if (why) throw new HttpError(403, why); }
     const text = chat.cleanText(ctx.body.text);
     if (!text) throw new HttpError(400, 'Type a message first.');
     chat.checkRate(user.id, text);
     const msg = { id: newId(), uid: user.id, text, at: Date.now() };
+    if (asAdmin) { msg.admin = true; msg.name = user.username; }
     const replyTo = String(ctx.body.replyTo || '');
     if (replyTo) {
       const users = await usersMap();
@@ -204,12 +209,15 @@ module.exports = function registerChat({ route, store, send, userOf, push }) {
   route('POST', '/api/chat/delete', {}, async (req, res, ctx) => {
     const { user, room } = await gate(req, ctx.body.room);
     const id = String(ctx.body.id || '');
+    let imgId = '';
     const removed = await chat.mutate(room.id, (doc) => {
       const m = doc.messages.find((x) => x.id === id);
       if (!m || m.uid !== user.id) return false;
+      if (m.img) imgId = m.img.id;
       doc.messages = doc.messages.filter((x) => x.id !== id); return true;
     });
     if (!removed) throw new HttpError(404, 'You can only delete your own messages.');
+    if (imgId) { await store.delFile(imgId).catch(() => {}); await store.del('chatimg', imgId); }
     chat.broadcast(room.id, 'delete', { id });
     send(res, 200, { ok: true });
   });
@@ -239,11 +247,58 @@ module.exports = function registerChat({ route, store, send, userOf, push }) {
     req.on('close', () => { clearInterval(beat); leave(); });
   });
 
+  /* ---------- study group chat: pictures ---------- */
+  const IMG_DAYS = 30; const IMG_PER_ROOM = 150; const MAX_IMG = 450 * 1024;
+  async function dropImages(room) {
+    for (const d of await store.list('chatimg')) if (d.room === room) { await store.delFile(d.id).catch(() => {}); await store.del('chatimg', d.id); }
+  }
+
+  // Pictures in study rooms: the phone shrinks the photo first; the server keeps them for 30 days.
+  route('POST', '/api/chat/image', { limit: ['chatimg', 30, 10 * 60 * 1000] }, async (req, res, ctx) => {
+    const { user, room } = await gate(req, ctx.body.room);
+    if (room.kind !== 'group') throw new HttpError(403, 'Pictures can be sent in study rooms.');
+    if (user.chatMuted) throw new HttpError(403, 'An admin has muted you in chat.');
+    const type = String(ctx.body.type || '');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(type)) throw new HttpError(400, 'Send a JPEG, PNG or WebP picture.');
+    const buf = Buffer.from(String(ctx.body.data || ''), 'base64');
+    if (!buf.length) throw new HttpError(400, 'The picture is empty.');
+    if (buf.length > MAX_IMG) throw new HttpError(400, 'That picture is too big. It should be under ' + Math.round(MAX_IMG / 1024) + ' KB after shrinking.');
+    if (!looksLike(buf, type)) throw new HttpError(400, 'That file is not a real picture.');
+    const live = (await store.list('chatimg')).filter((d) => d.room === room.id);
+    if (live.length >= IMG_PER_ROOM) throw new HttpError(400, 'This room has reached its picture limit. Pictures are removed after ' + IMG_DAYS + ' days.');
+    const caption = chat.cleanText(ctx.body.caption || '').slice(0, 200);
+    chat.checkRate(user.id, caption + '#img');
+    const id = newId();
+    await store.putFile(id, buf);
+    await store.put('chatimg', { id, room: room.id, uid: user.id, at: Date.now(), type });
+    const msg = { id: newId(), uid: user.id, text: caption, at: Date.now(), img: { id } };
+    await chat.post(room.id, msg);
+    const out = C.clientMsg(msg, new Map([[user.id, user]]));
+    chat.broadcast(room.id, 'message', out);
+    send(res, 200, { ok: true, message: out });
+  });
+  route('GET', '/chat-img/:id', {}, async (req, res, ctx) => {
+    const d = await store.get('chatimg', ctx.params[0]);
+    if (!d) throw new HttpError(404, 'This picture has expired.');
+    await gate(req, d.room); // only members of that room may see it
+    const buf = await store.getFile(d.id);
+    if (!buf) throw new HttpError(404, 'This picture has expired.');
+    send(res, 200, buf, { 'Content-Type': d.type, 'Cache-Control': 'private, max-age=604800', 'Content-Security-Policy': 'sandbox', 'X-Content-Type-Options': 'nosniff' });
+  });
+  // Pictures older than 30 days are removed to keep the database small.
+  async function sweepImages() {
+    try {
+      const cutoff = Date.now() - IMG_DAYS * 86400000;
+      for (const d of await store.list('chatimg')) if (d.at < cutoff) { await store.delFile(d.id).catch(() => {}); await store.del('chatimg', d.id); }
+    } catch (e) { /* try again next time */ }
+  }
+  setInterval(sweepImages, 6 * 3600000).unref(); setTimeout(sweepImages, 60000).unref();
+
   /* ---------- admins ---------- */
   const A = { admin: true };
   const adminName = (st) => st.config.siteName + ' admin';
 
-  route('GET', '/api/admin/chat/rooms', A, async (req, res) => {
+  route('GET', '/api/admin/chat/rooms', { admin: 'moderation' }, async (req, res) => {
     const st = await state();
     const out = [];
     for (const r of C.allRooms(st.acad, st.customs)) {
@@ -251,6 +306,8 @@ module.exports = function registerChat({ route, store, send, userOf, push }) {
       out.push(Object.assign({}, r, { count: msgs.length, reported: msgs.filter((m) => (m.reports || []).length).length, online: chat.online(r.id), lastAt: msgs.length ? msgs[msgs.length - 1].at : 0 }));
     }
     const rep = await dmReports();
+    const grp = await grpReports();
+    out.push({ id: 'grp-reports', name: 'Reported in study rooms', desc: 'Study rooms are private. Only reported messages are shown here', kind: 'dmreports', readOnly: true, count: grp.length, reported: grp.length, online: 0, lastAt: grp.length ? grp[grp.length - 1].at : 0 });
     out.push({ id: 'dm-reports', name: 'Reported personal messages', desc: 'Only reported messages are shown here', kind: 'dmreports', readOnly: true, count: rep.length, reported: rep.length, online: 0, lastAt: rep.length ? rep[rep.length - 1].at : 0 });
     send(res, 200, { rooms: out, muted: (await store.list('users')).filter((u) => u.chatMuted).map((u) => ({ id: u.id, username: u.username })) });
   });
@@ -263,15 +320,26 @@ module.exports = function registerChat({ route, store, send, userOf, push }) {
     }
     return out.sort((a, b) => a.at - b.at);
   }
+  async function grpReports() {
+    const users = await usersMap(); const out = [];
+    for (const d of await store.list('chat')) {
+      if (!String(d.id).startsWith('grp-')) continue;
+      for (const m of d.messages) if ((m.reports || []).length) out.push(Object.assign(C.clientMsg(m, users, true), { room: d.id }));
+    }
+    return out.sort((a, b) => a.at - b.at);
+  }
   const adminRoom = async (id) => {
-    if (String(id).startsWith('dm-') && C.ROOM_RE.test(String(id))) return { room: { id }, st: await state() };
+    if ((String(id).startsWith('dm-') || String(id).startsWith('grp-')) && C.ROOM_RE.test(String(id))) return { room: { id }, st: await state() };
     if (!C.ROOM_RE.test(String(id))) throw new HttpError(404, 'That room does not exist.');
     const st = await state();
     const room = C.allRooms(st.acad, st.customs).find((r) => r.id === id);
     if (!room) throw new HttpError(404, 'That room does not exist.');
     return { room, st };
   };
-  route('GET', '/api/admin/chat/messages', A, async (req, res, ctx) => {
+  route('GET', '/api/admin/chat/messages', { admin: 'moderation' }, async (req, res, ctx) => {
+    if (ctx.query.get('room') === 'grp-reports') {
+      return send(res, 200, { room: { id: 'grp-reports', name: 'Reported in study rooms', kind: 'dmreports', readOnly: true }, messages: (await grpReports()).slice(-150), online: 0 });
+    }
     if (ctx.query.get('room') === 'dm-reports') {
       return send(res, 200, { room: { id: 'dm-reports', name: 'Reported personal messages', kind: 'dmreports', readOnly: true }, messages: (await dmReports()).slice(-150), online: 0 });
     }
@@ -279,22 +347,24 @@ module.exports = function registerChat({ route, store, send, userOf, push }) {
     const users = await usersMap();
     send(res, 200, { room, messages: (await chat.read(room.id)).slice(-150).map((m) => C.clientMsg(m, users, true)), online: chat.online(room.id) });
   });
-  route('POST', '/api/admin/chat/send', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/chat/send', { admin: 'moderation' }, async (req, res, ctx) => {
     const { room, st } = await adminRoom(ctx.body.room);
-    if (room.id.startsWith('dm-')) throw new HttpError(403, 'Admins cannot post in personal chats.');
+    if (room.id.startsWith('dm-') || room.id.startsWith('grp-')) throw new HttpError(403, 'Admins cannot post in personal chats or study rooms.');
     const text = chat.cleanText(ctx.body.text);
     if (!text) throw new HttpError(400, 'Type a message first.');
-    const msg = await chat.post(room.id, { id: newId(), uid: 'admin', admin: true, name: adminName(st), text, at: Date.now() });
+    const msg = await chat.post(room.id, { id: newId(), uid: req.staffUser ? req.staffUser.id : 'admin', admin: true, name: req.staffUser ? req.staffUser.username : adminName(st), text, at: Date.now() });
     const out = C.clientMsg(msg, null); chat.broadcast(room.id, 'message', out);
     send(res, 200, { ok: true });
   });
-  route('POST', '/api/admin/chat/delete', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/chat/delete', { admin: 'moderation' }, async (req, res, ctx) => {
     const { room } = await adminRoom(ctx.body.room); const id = String(ctx.body.id || '');
-    await chat.mutate(room.id, (doc) => { doc.messages = doc.messages.filter((x) => x.id !== id); });
+    let imgId = '';
+    await chat.mutate(room.id, (doc) => { const m = doc.messages.find((x) => x.id === id); if (m && m.img) imgId = m.img.id; doc.messages = doc.messages.filter((x) => x.id !== id); });
+    if (imgId) { await store.delFile(imgId).catch(() => {}); await store.del('chatimg', imgId); }
     chat.broadcast(room.id, 'delete', { id });
     send(res, 200, { ok: true });
   });
-  route('POST', '/api/admin/chat/dismiss', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/chat/dismiss', { admin: 'moderation' }, async (req, res, ctx) => {
     const { room } = await adminRoom(ctx.body.room); const id = String(ctx.body.id || '');
     await chat.mutate(room.id, (doc) => { const m = doc.messages.find((x) => x.id === id); if (m) m.reports = []; });
     send(res, 200, { ok: true });
@@ -306,7 +376,7 @@ module.exports = function registerChat({ route, store, send, userOf, push }) {
     chat.broadcast(room.id, 'clear', {});
     send(res, 200, { ok: true });
   });
-  route('POST', '/api/admin/users/:id/mute', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/users/:id/mute', { admin: 'moderation' }, async (req, res, ctx) => {
     const user = await store.get('users', ctx.params[0]);
     if (!user) throw new HttpError(404, 'Student not found.');
     user.chatMuted = bool(ctx.body.muted); await store.put('users', user);

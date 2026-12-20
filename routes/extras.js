@@ -19,7 +19,7 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
   route('GET', '/api/ping', {}, async (req, res) => send(res, 200, { ok: true }));
 
   /* ================= sign-up progress (admin) ================= */
-  route('GET', '/api/admin/signups', A, async (req, res) => {
+  route('GET', '/api/admin/signups', { admin: 'analytics' }, async (req, res) => {
     const [users, acad] = await Promise.all([store.list('users'), Ac.loadAcademics(store)]);
     const live = users.filter((u) => !u.disabled);
     const now = Date.now(); const week = now - 7 * DAY;
@@ -38,11 +38,11 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
 
   /* ================= scheduled posts (admin) ================= */
   const readWhen = (v) => { const at = Number(v); if (!Number.isFinite(at) || at < Date.now() - 60000 || at > Date.now() + 366 * DAY) throw new HttpError(400, 'Pick a time in the future (within a year).'); return Math.round(at); };
-  route('GET', '/api/admin/schedule', A, async (req, res) => {
+  route('GET', '/api/admin/schedule', { admin: 'notices' }, async (req, res) => {
     const all = (await store.list('scheduled')).sort((a, b) => a.at - b.at);
     send(res, 200, { pending: all.filter((s) => s.status === 'pending'), done: all.filter((s) => s.status !== 'pending').slice(-8).reverse() });
   });
-  route('POST', '/api/admin/schedule', A, async (req, res, ctx) => {
+  route('POST', '/api/admin/schedule', { admin: 'notices' }, async (req, res, ctx) => {
     const b = ctx.body; const kind = b.kind === 'push' ? 'push' : 'notice';
     if ((await store.list('scheduled')).filter((s) => s.status === 'pending').length >= 30) throw new HttpError(400, 'You have 30 scheduled posts waiting. Remove some first.');
     const doc = { id: newId(), kind, at: readWhen(b.at), status: 'pending', createdAt: Date.now() };
@@ -58,7 +58,7 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
     await store.put('scheduled', doc);
     send(res, 200, { ok: true, id: doc.id });
   });
-  route('DELETE', '/api/admin/schedule/:id', A, async (req, res, ctx) => { await store.del('scheduled', ctx.params[0]); send(res, 200, { ok: true }); });
+  route('DELETE', '/api/admin/schedule/:id', { admin: 'notices' }, async (req, res, ctx) => { await store.del('scheduled', ctx.params[0]); send(res, 200, { ok: true }); });
 
   async function runScheduled() {
     const now = Date.now(); const all = await store.list('scheduled');
@@ -182,6 +182,11 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
     return url.toString();
   };
   const view = (g, uid) => ({ id: g.id, name: g.name, course: g.course || '', code: g.code, owner: g.ownerId === uid, ownerName: g.ownerName, members: g.members.map((m) => ({ name: m.name, owner: m.uid === g.ownerId, me: m.uid === uid })), meet: g.meet || {}, link: g.link || '', todos: g.todos });
+  // A group's chat room (grp-<id>) and its pictures go when the group goes.
+  const dropGroupChat = async (id) => {
+    await store.del('chat', 'grp-' + id).catch(() => {});
+    for (const d of await store.list('chatimg')) if (d.room === 'grp-' + id) { await store.delFile(d.id).catch(() => {}); await store.del('chatimg', d.id); }
+  };
   const mine = async (uid) => (await store.list('groups')).filter((g) => g.members.some((m) => m.uid === uid));
   const getMine = async (req, id) => { const u = await need(req); const g = await store.get('groups', id); if (!g || !g.members.some((m) => m.uid === u.id)) throw new HttpError(404, 'Group not found.'); return { u, g }; };
   route('GET', '/api/groups', {}, async (req, res) => { const u = await need(req); send(res, 200, { groups: (await mine(u.id)).sort((a, b) => b.createdAt - a.createdAt).map((g) => view(g, u.id)) }); });
@@ -198,7 +203,8 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
     const g = code.length === 6 && (await store.list('groups')).find((x) => x.code === code);
     if (!g) throw new HttpError(404, 'No group has that code. Check it with whoever invited you.');
     if (g.members.some((m) => m.uid === u.id)) return send(res, 200, { ok: true, id: g.id });
-    if (g.members.length >= MAX_MEMBERS) throw new HttpError(400, 'This group is full.');
+    const cap = Math.max(2, Number((await D.loadConfig(store)).groupMax) || MAX_MEMBERS);
+    if (g.members.length >= cap) throw new HttpError(400, 'This group is full (' + cap + ' students).');
     if ((await mine(u.id)).length >= MAX_GROUPS) throw new HttpError(400, 'You are in ' + MAX_GROUPS + ' groups already. Leave one first.');
     g.members.push({ uid: u.id, name: u.username, at: Date.now() }); await store.put('groups', g);
     send(res, 200, { ok: true, id: g.id });
@@ -212,13 +218,21 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
   route('POST', '/api/groups/:id/leave', {}, async (req, res, ctx) => {
     const { u, g } = await getMine(req, ctx.params[0]);
     g.members = g.members.filter((m) => m.uid !== u.id);
-    if (!g.members.length) await store.del('groups', g.id);
+    if (!g.members.length) { await store.del('groups', g.id); await dropGroupChat(g.id); }
     else { if (g.ownerId === u.id) { g.ownerId = g.members[0].uid; g.ownerName = g.members[0].name; } await store.put('groups', g); }
     send(res, 200, { ok: true });
   });
   route('DELETE', '/api/groups/:id', {}, async (req, res, ctx) => {
     const { u, g } = await getMine(req, ctx.params[0]); if (g.ownerId !== u.id) throw new HttpError(403, 'Only the group owner can delete the group.');
-    await store.del('groups', g.id); send(res, 200, { ok: true });
+    await store.del('groups', g.id); await dropGroupChat(g.id); send(res, 200, { ok: true });
+  });
+  // The owner can remove a member; the invite code changes so they cannot walk back in.
+  route('POST', '/api/groups/:id/remove', {}, async (req, res, ctx) => {
+    const { u, g } = await getMine(req, ctx.params[0]); if (g.ownerId !== u.id) throw new HttpError(403, 'Only the group owner can remove people.');
+    const name = String(ctx.body.name || ''); const m = g.members.find((x) => x.name === name);
+    if (!m || m.uid === u.id) throw new HttpError(400, 'Pick another member to remove.');
+    g.members = g.members.filter((x) => x.uid !== m.uid); g.code = await makeCode(); await store.put('groups', g);
+    send(res, 200, { ok: true, code: g.code });
   });
   route('POST', '/api/groups/:id/todos', { limit: ['grouptodo', 120, 60 * 60 * 1000] }, async (req, res, ctx) => {
     const { u, g } = await getMine(req, ctx.params[0]); const text = clean(ctx.body.text, 120);
@@ -246,7 +260,7 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
     if (await store.get('materials', id)) { seenToday.set(key, 1); stats.open(id, user, locked); }
     send(res, 200, { ok: true });
   });
-  route('GET', '/api/admin/analytics', A, async (req, res) => {
+  route('GET', '/api/admin/analytics', { admin: 'analytics' }, async (req, res) => {
     const [mats, quizzes, st, groups, users, depts, facs, pays] = await Promise.all([store.list('materials'), store.list('quizzes'), store.list('stats'), store.list('groups'), store.list('users'), store.list('departments'), store.list('faculties'), store.list('payments')]);
     const by = new Map(st.map((s) => [s.id, s])); const since = D.lagosDate(Date.now() - 13 * DAY);
     const dName = new Map(depts.map((d) => [d.id, d.name])); const fName = new Map(facs.map((f) => [f.id, f.name]));
@@ -287,13 +301,17 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
     const paidList = resources.filter((r) => r.paid).sort((a, b) => b.sold - a.sold || b.tries - a.tries);
     const others = pays.filter((p) => p.status === 'paid' && p.kind !== 'item');
     const money = { items: paidList.reduce((a, r) => a + r.naira, 0), packs: others.filter((p) => p.kind === 'pack').reduce((a, p) => a + (p.amount || 0), 0), pass: others.filter((p) => p.kind === 'pass').reduce((a, p) => a + (p.amount || 0), 0), units: others.filter((p) => p.kind === 'units').reduce((a, p) => a + (p.amount || 0), 0) };
-    send(res, 200, {
+    const out = {
       resources: resources.slice().sort((a, b) => b.opens - a.opens).slice(0, 15), unopened: resources.filter((r) => !r.opens).length, resourceCount: resources.length,
       questions: questions.sort((a, b) => b.miss - a.miss || b.seen - a.seen).slice(0, 15),
       courses: [...cs.values()].map((x) => ({ course: x.course, resources: x.resources, opens: x.opens, quizzes: x.quizzes, attempts: x.attempts, avg: x.total ? Math.round((x.correct / x.total) * 100) : null })).sort((a, b) => b.opens + b.attempts - (a.opens + a.attempts)),
       totals: { students: users.filter((u) => !u.disabled).length, groups: groups.length, opens: resources.reduce((a, r) => a + r.opens, 0), attempts, activeWeek: week.size },
       trend, places, levels, paid: paidList.slice(0, 15), money,
-    });
+    };
+    if (req.staffUser) { // admins see use, not money
+      out.money = null; out.paid = []; out.resources = out.resources.map((r) => Object.assign({}, r, { naira: 0, sold: 0, inPacks: 0 }));
+    }
+    send(res, 200, out);
   });
 
   /* ================= receipts ================= */
