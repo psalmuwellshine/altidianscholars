@@ -33,8 +33,14 @@ const SECTIONS = [
   { id: 'packs', label: 'Semester packs', icon: 'lock' },
   { id: 'board', label: 'Leaderboard', icon: 'trophy' },
   { id: 'settings', label: 'Site settings', icon: 'settings' },
+  { id: 'staff', label: 'Admins and permissions', icon: 'shield' },
   { id: 'backup', label: 'Backup', icon: 'download' },
 ];
+// An admin (a student with admin permissions) only sees the sections their permissions allow. The main admin sees everything.
+const PERM_OF = { overview: 'analytics', signups: 'analytics', analytics: 'analytics', students: 'students', academics: 'academics', materials: 'content', quizzes: 'content', events: 'notices', notice: 'notices', timetable: 'notices', uploads: 'uploads', chat: 'moderation', reports: 'moderation', board: 'moderation' };
+const isMaster = () => !A.me || A.me.master;
+const allowed = (id) => !A.me || A.me.master || (PERM_OF[id] && A.me.staff && A.me.staff.perms.includes(PERM_OF[id]));
+const firstAllowed = () => (SECTIONS.find((s) => allowed(s.id)) || {}).id || 'overview';
 const A = { me: null, config: null, acad: { faculties: [], departments: [], courses: [] }, cache: {}, search: '', dept: '', level: '' };
 const fakeS = () => ({ state: { academics: A.acad } });
 const loadAcad = async () => { A.acad = await api('GET', '/api/admin/academics'); };
@@ -51,7 +57,19 @@ function loginView(configured) {
     <form data-submit="login" novalidate><label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required autofocus></label>
     <button class="btn primary block" type="submit" ${configured ? '' : raw('disabled')}>Sign in</button></form>
     ${configured ? pk.loginButton('admin') : ''}
+    <details class="fold" style="margin-top:18px"><summary><span class="grow"><b>Admin sign in (students)</b><br><span class="tiny muted">For students who have been given admin permissions</span></span></summary><div class="fold-body">
+      <div class="msg alert bad" hidden role="alert"></div>
+      <form data-submit="staff-login" novalidate><label class="field"><span>Student username</span><input name="username" autocomplete="username" autocapitalize="off" required></label><label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required></label><button class="btn ghost block" type="submit">Sign in as a student admin</button></form></div></details>
     <p style="text-align:center;margin-top:16px"><a class="small" href="/">← Back to the site</a></p></div>`);
+}
+
+// A student admin has signed in as a student; the admin code is the second lock.
+function codeView(me) {
+  mount(root, html`<div class="card login-box"><img class="auth-logo" src="/logo-full.png" alt="Altidian"><h2 style="text-align:center">Admin code</h2>
+    <p class="muted" style="text-align:center;margin:6px 0 20px">Hello ${me.staff.username}. Type your admin code to open the admin tools.</p>
+    <div class="msg alert bad" hidden role="alert"></div>
+    ${me.staff.hasCode ? html`<form data-submit="staff-unlock" novalidate><label class="field"><span>Code</span><input type="password" name="code" autocomplete="off" autocapitalize="off" required autofocus></label><button class="btn primary block" type="submit">Unlock</button></form>` : html`<div class="alert warning">No admin code has been set for you yet. Ask the main admin.</div>`}
+    <p style="text-align:center;margin-top:16px"><a class="small" href="/">← Back to the app</a></p></div>`);
 }
 
 /* ---------- shell ---------- */
@@ -62,7 +80,7 @@ function shell(sec) {
       <span class="topbar-title">${cur ? cur.label : ''}</span></header>
     <div class="side-back" data-action="nav-close" aria-hidden="true"></div>
     <aside class="side" id="adm-side" aria-label="Admin menu"><div class="side-head"><a class="brand" href="#/overview"><img src="/logo.png" alt=""><span>Altidian<small>Admin panel</small></span></a><button class="icon-btn" type="button" data-action="nav-close" aria-label="Close menu">${icon('x', 20)}</button></div>
-    <nav aria-label="Admin sections">${SECTIONS.map((s) => html`<a href="#/${s.id}" class="${s.id === sec ? 'on' : ''}" data-action="nav-close">${icon(s.icon, 18)} ${s.label}</a>`)}</nav>
+    <nav aria-label="Admin sections">${SECTIONS.filter((s) => allowed(s.id)).map((s) => html`<a href="#/${s.id}" class="${s.id === sec ? 'on' : ''}" data-action="nav-close">${icon(s.icon, 18)} ${s.label}</a>`)}</nav>
     <div class="foot"><a class="btn ghost small" href="/" target="_blank" rel="noopener">${icon('eye', 16)} View site</a>
       <button class="btn ghost small" data-action="theme" type="button">${icon('moon', 16)} Light / dark</button>
       <button class="btn ghost small" data-action="logout" type="button">${icon('logout', 16)} Sign out</button></div></aside>
@@ -82,6 +100,23 @@ const empty = (ic, t, s) => html`<div class="empty">${icon(ic, 34)}<h3>${t}</h3>
 
 /* ---------- sections ---------- */
 const views = {
+  async staff() {
+    const [s, log] = await Promise.all([api('GET', '/api/admin/staff'), api('GET', '/api/admin/audit')]);
+    const permBoxes = (sel) => Object.keys(s.perms).map((k) => html`<label class="check small" style="margin:6px 0"><input type="checkbox" name="perm" value="${k}" ${sel && sel.includes(k) ? raw('checked') : ''}> ${s.perms[k]}</label>`);
+    return html`${head('Admins and permissions', 'Give a student part of the admin powers. They sign in with their own student account, and everything they change is logged.')}
+      <section class="sec"><div class="card"><h3 style="margin-bottom:8px">Add or change an admin</h3>
+        <div class="msg alert bad" hidden role="alert"></div>
+        <form data-submit="staff-save" novalidate style="max-width:560px"><label class="field"><span>Student username</span><input name="username" maxlength="60" required autocapitalize="off" placeholder="Exactly as the student registered"></label>
+          <label class="field"><span>Title shown on their profile (optional)</span><input name="title" maxlength="30" placeholder="e.g. Content admin"></label>
+          <label class="field"><span>Admin code</span><span class="row gap-s"><input name="code" maxlength="20" autocomplete="off" autocapitalize="off" placeholder="6 to 20 letters or numbers" style="flex:1;min-width:0"><button class="btn ghost small" data-action="staff-gen" type="button">Make one</button></span><small class="tiny muted">They type this every time they open the admin tools, so a stolen login is not enough. Give it to them in person or privately. Leave it empty to keep their current code; typing a new one signs them out of admin tools.</small></label>
+          <div style="margin:8px 0 12px"><b class="small">They may</b> <button class="btn ghost small" data-action="staff-all" type="button">Tick everything</button>${permBoxes([])}</div>
+          <p class="tiny muted" style="margin-bottom:12px">Admins can never change prices, payments, backups, site settings, AI keys, student passwords, deleting students, paid access or other admins. Choosing a username that is already an admin replaces their permissions.</p>
+          <button class="btn primary" type="submit">Save admin</button></form></div></section>
+      <section class="sec"><h3 style="margin-bottom:10px">Current admins</h3>
+        ${s.staff.length ? html`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Student</th><th>Can do</th><th></th></tr></thead><tbody>${s.staff.map((u) => html`<tr><td><b>${u.username}</b>${u.hasCode ? '' : html` <span class="chip bad">No code yet</span>`}${u.title ? html`<br><span class="tiny muted">${u.title}</span>` : ''}</td><td>${u.perms.map((p) => s.perms[p]).join('; ')}</td><td><button class="btn ghost small" data-action="staff-del" data-id="${u.id}" data-name="${u.username}" type="button">Remove</button></td></tr>`)}</tbody></table></div>` : html`<p class="muted">No helpers yet.</p>`}</section>
+      <section class="sec"><h3 style="margin-bottom:10px">What admins have changed</h3>
+        ${log.length ? html`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead><tbody>${log.slice(0, 60).map((a) => html`<tr><td>${ago(a.at)}</td><td>${a.name}</td><td class="tiny">${a.method} ${a.path.replace('/api/admin/', '')}</td></tr>`)}</tbody></table></div>` : html`<p class="muted">Nothing yet.</p>`}</section>`;
+  },
   async overview() {
     const o = await api('GET', '/api/admin/overview'); const t = o.totals;
     const bk = await api('GET', '/api/admin/backup/status').catch(() => null);
@@ -104,7 +139,7 @@ const views = {
 
   async students() {
     const list = await api('GET', '/api/admin/users'); A.cache.students = list;
-    return html`${head('Students', plural(list.length, 'account') + ' registered.', html`<a class="btn ghost small" href="/api/admin/export/students">${icon('download', 16)} Students CSV</a><a class="btn ghost small" href="/api/admin/export/scores">${icon('download', 16)} Scores CSV</a>`)}
+    return html`${head('Students', plural(list.length, 'account') + ' registered.', (isMaster() ? html`<a class="btn ghost small" href="/api/admin/export/students">${icon('download', 16)} Students CSV</a><a class="btn ghost small" href="/api/admin/export/scores">${icon('download', 16)} Scores CSV</a>` : ''))}
       <div class="toolbar"><label class="searchbox" style="max-width:340px">${icon('search', 18)}<span class="sr">Search students</span><input type="search" placeholder="Search username" data-input="search-students" value="${A.search}"></label>
         <select data-change="stu-dept" style="width:auto;max-width:260px" aria-label="Department"><option value="">All departments</option>${A.acad.departments.map((d) => html`<option value="${d.id}" ${A.dept === d.id ? raw('selected') : ''}>${d.name}</option>`)}</select>
         <select data-change="stu-level" style="width:auto" aria-label="Level"><option value="">All levels</option>${[100, 200, 300, 400, 500, 600].map((l) => html`<option value="${l}" ${String(A.level) === String(l) ? raw('selected') : ''}>${l} level</option>`)}</select></div>
@@ -158,9 +193,9 @@ const views = {
         <div class="tbl-wrap"><table><thead><tr><th>Department</th><th class="num">Opens</th><th class="num">Attempts</th></tr></thead><tbody>${d.places.map((x) => html`<tr><td>${x.name}</td><td class="num">${x.opens}</td><td class="num">${x.attempts}</td></tr>`)}</tbody></table></div>
         <div class="tbl-wrap"><table><thead><tr><th>Level</th><th class="num">Opens</th><th class="num">Attempts</th></tr></thead><tbody>${d.levels.map((x) => html`<tr><td>${lvl(x.level)}</td><td class="num">${x.opens}</td><td class="num">${x.attempts}</td></tr>`)}</tbody></table></div></div>` : empty('users', 'Nothing yet', 'This fills in as students who have set their department and level use the app.')}
 
-      <h3 style="margin:22px 0 10px">Paid resources</h3>
+      ${(!A.me || A.me.master) ? html`      <h3 style="margin:22px 0 10px">Paid resources</h3>
       ${d.paid.length ? html`<div class="tbl-wrap"><table><thead><tr><th>Resource</th><th class="num">Tapped while locked</th><th class="num">Bought alone</th><th class="num">Revenue</th><th class="num">In packs</th></tr></thead><tbody>${d.paid.map((r) => html`<tr><td><b>${r.title}</b><br><span class="tiny muted">${r.course}</span></td><td class="num">${r.tries}</td><td class="num">${r.sold}</td><td class="num">${naira(r.naira)}</td><td class="num">${r.inPacks}</td></tr>`)}</tbody></table></div>
-        <p class="tiny muted" style="margin-top:6px">Online payments only: unlocks you give by hand after a bank transfer are not counted here. Money so far: ${naira(d.money.items)} from single items, ${naira(d.money.packs)} from packs, ${naira(d.money.pass)} from the semester pass, ${naira(d.money.units)} from AI units.</p>` : empty('lock', 'No paid resources yet', 'Mark a resource as paid and its taps and sales show here.')}
+        <p class="tiny muted" style="margin-top:6px">Online payments only: unlocks you give by hand after a bank transfer are not counted here. Money so far: ${naira(d.money.items)} from single items, ${naira(d.money.packs)} from packs, ${naira(d.money.pass)} from the semester pass, ${naira(d.money.units)} from AI units.</p>` : empty('lock', 'No paid resources yet', 'Mark a resource as paid and its taps and sales show here.')}` : ''}
 
       <h3 style="margin:22px 0 10px">By course</h3>
       ${d.courses.length ? html`<div class="tbl-wrap"><table><thead><tr><th>Course</th><th class="num">Resources</th><th class="num">Opens</th><th class="num">Quizzes</th><th class="num">Attempts</th><th class="num">Average score</th></tr></thead><tbody>${d.courses.map((c) => html`<tr><td><b>${c.course}</b></td><td class="num">${c.resources}</td><td class="num">${c.opens}</td><td class="num">${c.quizzes}</td><td class="num">${c.attempts}</td><td class="num">${c.avg === null ? '–' : c.avg + '%'}</td></tr>`)}</tbody></table></div>` : ''}`;
@@ -395,7 +430,7 @@ const views = {
 
   async board() {
     const rows = await api('GET', '/api/admin/board');
-    return html`${head('Leaderboard', 'Remove a score, or start a fresh season.', html`<button class="btn danger" data-action="board-reset" type="button">${icon('refresh', 16)} Reset everything</button>`)}
+    return html`${head('Leaderboard', 'Remove a score, or start a fresh season.', (isMaster() ? html`<button class="btn danger" data-action="board-reset" type="button">${icon('refresh', 16)} Reset everything</button>` : ''))}
       ${rows.length ? html`<div class="tbl-wrap"><table><thead><tr><th class="num">#</th><th>Name</th><th>Type</th><th class="num">Points</th><th class="num">Quizzes</th><th></th></tr></thead><tbody>${rows.map((r) => html`<tr><td class="num">${r.rank}</td><td><b>${r.name}</b></td><td>${r.isUser ? html`<span class="chip good">Student</span>` : html`<span class="chip grey">Guest</span>`}</td><td class="num">${r.points}</td><td class="num">${r.done}</td>
         <td><div class="actions"><button class="btn ghost small" data-action="board-del" data-id="${r.id}" data-name="${r.name}" type="button">${icon('trash', 16)} Clear scores</button></div></td></tr>`)}</tbody></table></div>` : empty('trophy', 'Nothing on the board', 'Scores appear after students take quizzes.')}`;
   },
@@ -439,6 +474,12 @@ const views = {
           ${tg('contribEnabled', c.contribEnabled, 'Student uploads', 'Lets students share notes and past questions. Class reps or admins approve them first.')}
           <label class="field" style="margin-top:10px"><span>Points for each approved upload</span><input name="contribPoints" type="number" min="0" max="500" step="1" value="${c.contribPoints}" style="max-width:140px"></label>
           ${tg('leaderboardEnabled', c.leaderboardEnabled, 'Show the leaderboard', 'Hides rankings everywhere on the site.')}</div>
+        <div class="card" style="margin-top:16px"><h3 style="margin-bottom:6px">Protecting paid notes</h3><p class="muted small" style="margin-bottom:12px">Every paid page already carries a faint mark with the student's name. These settings add more protection.</p>
+          <label class="field"><span>Devices a student can be signed in on at once</span><input name="maxDevices" type="number" min="0" max="5" step="1" value="${c.maxDevices === undefined ? 2 : c.maxDevices}" style="max-width:140px"><small>2 lets a student use a phone and a laptop. A new login signs out the oldest device. 0 means no limit.</small></label>
+          ${tg('appEnforce', c.appEnforce, 'Notes marked "App only" open only in the Android app', 'Leave this OFF until the Android app is released. When it is on, students on the website see "Open in the Altidian app" for those notes.')}
+          <label class="field" style="margin-top:10px"><span>Link to get the Android app</span><input name="appLink" type="url" maxlength="300" placeholder="https://" value="${c.appLink || ''}"></label></div>
+        <div class="card" style="margin-top:16px"><h3 style="margin-bottom:6px">Study groups</h3><p class="muted small" style="margin-bottom:12px">Every study group has a private chat where members can share pictures. Pictures are removed after 30 days.</p>
+          <label class="field"><span>Most students in one study group</span><input name="groupMax" type="number" min="2" max="200" step="1" value="${c.groupMax || 30}" style="max-width:140px"></label></div>
         <div class="card" style="margin-top:16px"><h3 style="margin-bottom:6px">Move-over banner</h3><p class="muted small" style="margin-bottom:12px">The "Exam Warriors is now Altidian" banner with a countdown, a first-time welcome pop-up, and a ribbon on the login page. Turn it off when the move is done.</p>
           ${tg('moveOn', c.moveOn, 'Show the move-over banner', 'Stays visible until a week after the countdown day.')}
           ${tg('moveCount', c.moveCount !== false, 'Show the countdown', 'Turn this off to remove the “only on Altidian” countdown but keep the banner. Students still get resources on Telegram as before.')}
@@ -488,20 +529,20 @@ function studentTable(list) {
     <td>${u.paidUntil ? html`<span class="chip good">Pass to ${u.paidUntil}</span>` : html`<span class="chip grey">No pass</span>`}${u.unlockedCount ? html`<br><span class="tiny muted">+ ${u.unlockedCount} item${u.unlockedCount === 1 ? '' : 's'}</span>` : ''}</td>
     <td>${u.disabled ? html`<span class="chip bad">Disabled</span>` : html`<span class="chip good">Active</span>`}</td>
     <td><div class="actions"><button class="btn ghost small" data-action="stu-view" data-id="${u.id}" type="button">View</button>
-    <button class="btn ghost small" data-action="stu-access" data-id="${u.id}" type="button">Access</button>
-    <button class="btn ghost small icon" data-action="stu-edit" data-id="${u.id}" type="button" aria-label="Edit ${u.username}">${icon('edit', 16)}</button>
-    <button class="btn ghost small" data-action="stu-pw" data-id="${u.id}" data-name="${u.username}" type="button">${icon('lock', 15)} Password</button>
-    <button class="btn ghost small" data-action="stu-rep" data-id="${u.id}" type="button">${u.rep ? 'Rep ✓' : 'Make rep'}</button>
+    ${isMaster() ? html`<button class="btn ghost small" data-action="stu-access" data-id="${u.id}" type="button">Access</button>` : ''}
+    ${isMaster() ? html`<button class="btn ghost small icon" data-action="stu-edit" data-id="${u.id}" type="button" aria-label="Edit ${u.username}">${icon('edit', 16)}</button>` : ''}
+    ${isMaster() ? html`<button class="btn ghost small" data-action="stu-pw" data-id="${u.id}" data-name="${u.username}" type="button">${icon('lock', 15)} Password</button>` : ''}
+    ${isMaster() ? html`<button class="btn ghost small" data-action="stu-rep" data-id="${u.id}" type="button">${u.rep ? 'Rep ✓' : 'Make rep'}</button>` : ''}
     <button class="btn ghost small" data-action="chat-mute" data-id="${u.id}" data-name="${u.username}" data-state="${u.chatMuted ? 1 : 0}" type="button">${u.chatMuted ? 'Unmute chat' : 'Mute chat'}</button>
     <button class="btn ghost small" data-action="stu-disable" data-id="${u.id}" data-name="${u.username}" data-state="${u.disabled ? 1 : 0}" type="button">${u.disabled ? 'Enable' : 'Disable'}</button>
-    <button class="btn ghost small icon" data-action="stu-del" data-id="${u.id}" data-name="${u.username}" type="button" aria-label="Delete ${u.username}">${icon('trash', 16)}</button></div></td></tr>`)}</tbody></table></div>`;
+    ${isMaster() ? html`<button class="btn ghost small icon" data-action="stu-del" data-id="${u.id}" data-name="${u.username}" type="button" aria-label="Delete ${u.username}">${icon('trash', 16)}</button>` : ''}</div></td></tr>`)}</tbody></table></div>`;
 }
 
 /* ---------- router ---------- */
 let token = 0;
 async function route() {
   const sec = (location.hash.replace(/^#\/?/, '') || 'overview').split('?')[0];
-  const id = views[sec] ? sec : 'overview';
+  const id = views[sec] && allowed(sec) ? sec : firstAllowed();
   const my = ++token;
   mount(root, shell(id));
   const box = document.getElementById('content');
@@ -533,7 +574,9 @@ function materialDialog(m) {
       <label class="field"><span>Link (optional)</span><input name="link" inputmode="url" placeholder="Paste a YouTube or Google Drive link, or any web link" value="${edit ? m.link || '' : ''}" data-input="mat-link"><small id="mat-link-hint"></small></label>
       <label class="field"><span>File (optional, up to 12 MB)</span><input type="file" name="file" accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.png,.jpg,.jpeg,.gif,.webp,.csv,.txt"><small>${edit && m.fileName ? 'Current file: ' + m.fileName + '. Choose a new one to replace it.' : 'PDF, Word, PowerPoint, Excel, image, CSV or text.'}</small></label>
       ${edit && m.fileId ? html`<label class="check small" style="margin-bottom:14px"><input type="checkbox" name="removeFile"> Remove the current file</label>` : ''}
-      <div class="paid-box" data-sc="course" ${sc === 'course' ? '' : raw('hidden')} style="margin-bottom:16px"><label class="check"><input type="checkbox" name="paid" ${edit && m.paid ? raw('checked') : ''}> Paid (students must pay to open this)</label>
+      ${A.me && !A.me.master ? html`<p class="small muted" style="margin-bottom:14px">Prices and paid status can only be changed by the main admin.</p>` : ''}
+      <div class="paid-box" data-sc="course" ${sc === 'course' && (!A.me || A.me.master) ? '' : raw('hidden')} style="margin-bottom:16px"><label class="check"><input type="checkbox" name="paid" ${edit && m.paid ? raw('checked') : ''}> Paid (students must pay to open this)</label>
+        <label class="check" style="margin-top:8px"><input type="checkbox" name="appOnly" ${edit && m.appOnly ? raw('checked') : ''}> App only: opens only in the Altidian Android app<small class="muted" style="display:block">Takes effect once you switch on "App only" in Site settings.</small></label>
         <label class="field" style="margin-top:8px"><span>Price in naira</span><input name="price" type="number" inputmode="numeric" min="1" step="1" placeholder="e.g. 500" value="${edit && m.paid ? m.price : ''}"><small>A file on a paid item must be a PDF or an image. Students can only view it, not download it.</small></label></div>
       <div class="row gap wrap-r" style="margin-bottom:16px"><label class="check"><input type="checkbox" name="pinned" ${edit && m.pinned ? raw('checked') : ''}> Pin to top</label><label class="check"><input type="checkbox" name="hidden" ${edit && m.hidden ? raw('checked') : ''}> Hidden from students</label></div>
       ${edit ? '' : html`<label class="check small" style="margin-bottom:14px"><input type="checkbox" name="notify" checked> Send a notification to the students this is for</label>`}
@@ -688,6 +731,12 @@ const linkHint = (el) => {
   h.style.color = 'var(--good)';
 };
 const actions = {
+  'staff-gen'(el) { const f = el.closest('form'); const c = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join(''); f.querySelector('[name=code]').value = c; toast('Code made: ' + c + '. Copy it now; it cannot be shown again.'); },
+  'staff-all'(el) { el.closest('form').querySelectorAll('input[type=checkbox]').forEach((c) => { c.checked = true; }); },
+  async 'staff-del'(el) {
+    if (!(await confirmBox({ title: 'Remove ' + el.dataset.name + ' as an admin?', text: 'They go back to being an ordinary student straight away.', yes: 'Remove', danger: true }))) return;
+    try { await api('DELETE', '/api/admin/staff/' + el.dataset.id); toast('Admin removed.'); reload(); } catch (e) { toast(e.message, 'bad'); }
+  },
   async 'pk-admin-login'(el) { try { await pk.signIn('admin'); start(); } catch (e) { warn(el.closest('.login-box'), e.message); } },
   async 'pk-admin-add'() { await pk.addFlow('admin'); reload(); },
   async 'pk-admin-remove'(el) { if (await pk.removeFlow('admin', el.dataset.id)) reload(); },
@@ -695,7 +744,7 @@ const actions = {
   'nav-close'() { setMenu(false); },
   'mat-link': linkHint,
   theme: toggleTheme, reload,
-  async logout() { try { await api('POST', '/api/admin/logout'); } catch (e) { /* ignore */ } start(); },
+  async logout() { try { await api('POST', '/api/admin/logout'); if (A.me && !A.me.master) await api('POST', '/api/logout'); } catch (e) { /* ignore */ } start(); },
   'search-students': debounce((el) => { A.search = el.value; const t = document.getElementById('stu-table'); if (t) t.innerHTML = studentTable(A.cache.students || []).s; }, 120),
 
   /* reports */
@@ -774,7 +823,7 @@ const actions = {
       <p style="margin-top:4px"><span class="chip brand">${p.rank.title}</span> ${p.user.disabled ? html`<span class="chip grey">Disabled</span>` : ''} ${p.user.hasRecovery ? '' : html`<span class="chip grey">No recovery phrase</span>`}</p></div></div>
       <div class="kpis" style="margin:16px 0"><div class="kpi"><b>${p.points}</b><span>Points</span></div><div class="kpi"><b>${p.done}</b><span>Quizzes</span></div><div class="kpi"><b>${p.accuracy === null ? '—' : p.accuracy + '%'}</b><span>Accuracy</span></div><div class="kpi"><b>${p.streak.longest}</b><span>Best streak</span></div></div>
       ${p.quizzes.some((q) => q.best) ? html`<div class="tbl-wrap"><table><thead><tr><th>Quiz</th><th class="num">Best</th><th class="num">Tries</th></tr></thead><tbody>${p.quizzes.filter((q) => q.best).map((q) => html`<tr><td>${q.title} <span class="chip">${q.course}</span></td><td class="num">${q.best.correct}/${q.best.total}</td><td class="num">${q.attempts}</td></tr>`)}</tbody></table></div>` : html`<p class="muted">No quiz scores yet.</p>`}
-      <div class="row end gap" style="margin-top:18px"><button class="btn ghost small" data-action="stu-clear" data-id="${el.dataset.id}" data-name="${p.user.username}" type="button">Clear scores</button><button class="btn primary" data-close type="button">Close</button></div>`, { wide: true });
+      <div class="row end gap" style="margin-top:18px">${isMaster() ? html`<button class="btn ghost small" data-action="stu-clear" data-id="${el.dataset.id}" data-name="${p.user.username}" type="button">Clear scores</button>` : ''}<button class="btn primary" data-close type="button">Close</button></div>`, { wide: true });
   },
   async 'stu-pw'(el) {
     const { box, close } = dialog(html`<h3>Set a new password</h3><p class="muted">For <b>${el.dataset.name}</b>. They will be signed out everywhere. Tell them the new password privately.</p><div class="msg alert bad" hidden role="alert"></div>
@@ -869,6 +918,16 @@ const actions = {
 };
 
 const submits = {
+  async 'staff-unlock'(form) { await busy(form, async () => { await api('POST', '/api/admin/unlock', { code: new FormData(form).get('code') }); start(); }); },
+  async 'staff-save'(form) {
+    await busy(form, async () => {
+      const perms = [...form.querySelectorAll('input[name=perm]:checked')].map((x) => x.value);
+      const code = val(form, 'code'); const who = val(form, 'username');
+      await api('POST', '/api/admin/staff', { username: who, title: val(form, 'title'), perms, code });
+      toast('Admin saved.'); reload();
+      if (code) dialog(html`<div class="sheet"><h3>Admin code for ${who}</h3><p class="mono" style="font-size:1.6rem;letter-spacing:.12em;margin:10px 0">${code}</p><p class="small muted">Give it to them privately. It is stored scrambled, so you cannot see it again. If it is lost, set a new one.</p><div class="row end"><button class="btn primary" data-close type="button">Done</button></div></div>`);
+    });
+  },
   async 'push-send'(form) {
     await busy(form, async () => { const r = await api('POST', '/api/admin/push/send', { title: val(form, 'title'), body: val(form, 'body'), departmentId: val(form, 'departmentId'), level: val(form, 'level') }); toast('Sent to ' + plural(r.devices, 'phone') + '.'); form.reset(); });
   },
@@ -895,6 +954,14 @@ const submits = {
     });
   },
 
+  async 'staff-login'(form) {
+    await busy(form, async () => {
+      await api('POST', '/api/login', { username: val(form, 'username'), password: new FormData(form).get('password') });
+      const me = await api('GET', '/api/admin/me');
+      if (!me.admin) { await api('POST', '/api/logout').catch(() => {}); throw new Error('This account has not been given any admin permissions.'); }
+      start();
+    });
+  },
   async login(form) {
     await busy(form, async () => { await api('POST', '/api/admin/login', { password: new FormData(form).get('password') }); start(); });
   },
@@ -921,7 +988,7 @@ const submits = {
   },
   async 'mat-save'(form) {
     await busy(form, async () => {
-      const body = { title: val(form, 'title'), scope: val(form, 'scope'), departmentId: val(form, 'departmentId'), facultyId: val(form, 'facultyId'), course: (val(form, 'course') || '').toUpperCase(), kind: val(form, 'kind'), note: val(form, 'note'), link: val(form, 'link'), paid: chk(form, 'paid'), price: val(form, 'price'), pinned: chk(form, 'pinned'), hidden: chk(form, 'hidden'), notify: chk(form, 'notify'), removeFile: chk(form, 'removeFile') };
+      const body = { title: val(form, 'title'), scope: val(form, 'scope'), departmentId: val(form, 'departmentId'), facultyId: val(form, 'facultyId'), course: (val(form, 'course') || '').toUpperCase(), kind: val(form, 'kind'), note: val(form, 'note'), link: val(form, 'link'), paid: chk(form, 'paid'), appOnly: chk(form, 'appOnly'), price: val(form, 'price'), pinned: chk(form, 'pinned'), hidden: chk(form, 'hidden'), notify: chk(form, 'notify'), removeFile: chk(form, 'removeFile') };
       const file = form.querySelector('[name=file]').files[0];
       if (file) { if (file.size > 12 * 1024 * 1024) throw new Error('That file is over 12 MB.'); body.file = await readFile(file); }
       const id = form.dataset.id;
@@ -997,7 +1064,7 @@ const submits = {
   async 'settings-save'(form) {
     await busy(form, async () => {
       const body = { siteName: val(form, 'siteName'), tagline: val(form, 'tagline'), motto: val(form, 'motto'), heroTitle: val(form, 'heroTitle'), heroText: val(form, 'heroText'), footerText: val(form, 'footerText'),
-        registrationOpen: chk(form, 'registrationOpen'), requireLogin: chk(form, 'requireLogin'), leaderboardEnabled: chk(form, 'leaderboardEnabled'), chatEnabled: chk(form, 'chatEnabled'), dmEnabled: chk(form, 'dmEnabled'), contribEnabled: chk(form, 'contribEnabled'), contribPoints: val(form, 'contribPoints'), moveOn: chk(form, 'moveOn'), paystackOn: chk(form, 'paystackOn'), moveCount: chk(form, 'moveCount'), moveEnds: val(form, 'moveEnds'), moveTitle: val(form, 'moveTitle'), moveText: val(form, 'moveText'), payBank: val(form, 'payBank'), payAccountNumber: val(form, 'payAccountNumber'), payAccountName: val(form, 'payAccountName'), payNote: val(form, 'payNote'), passPrice: val(form, 'passPrice'), passMin: val(form, 'passMin'), passEnds: val(form, 'passEnds'),
+        registrationOpen: chk(form, 'registrationOpen'), requireLogin: chk(form, 'requireLogin'), leaderboardEnabled: chk(form, 'leaderboardEnabled'), chatEnabled: chk(form, 'chatEnabled'), dmEnabled: chk(form, 'dmEnabled'), contribEnabled: chk(form, 'contribEnabled'), contribPoints: val(form, 'contribPoints'), maxDevices: val(form, 'maxDevices'), appEnforce: chk(form, 'appEnforce'), appLink: val(form, 'appLink'), groupMax: val(form, 'groupMax'), moveOn: chk(form, 'moveOn'), paystackOn: chk(form, 'paystackOn'), moveCount: chk(form, 'moveCount'), moveEnds: val(form, 'moveEnds'), moveTitle: val(form, 'moveTitle'), moveText: val(form, 'moveText'), payBank: val(form, 'payBank'), payAccountNumber: val(form, 'payAccountNumber'), payAccountName: val(form, 'payAccountName'), payNote: val(form, 'payNote'), passPrice: val(form, 'passPrice'), passMin: val(form, 'passMin'), passEnds: val(form, 'passEnds'),
         support1Name: val(form, 'support1Name'), support1Wa: val(form, 'support1Wa'), support2Name: val(form, 'support2Name'), support2Wa: val(form, 'support2Wa'),
         links: { whatsapp: val(form, 'whatsapp'), telegram: val(form, 'telegram'), youtube: val(form, 'youtube'), instagram: val(form, 'instagram'), tiktok: val(form, 'tiktok'), facebook: val(form, 'facebook'), x: val(form, 'x'), website: val(form, 'website'), email: val(form, 'email') } };
       A.config = await api('PUT', '/api/admin/config', body); toast('Settings saved. The site is updated.');
@@ -1126,13 +1193,14 @@ window.addEventListener('hashchange', () => { if (A.me && A.me.admin) route(); }
 async function start() {
   try { A.me = await api('GET', '/api/admin/me'); } catch (e) { root.textContent = e.message; return; }
   if (!A.me.admin) return loginView(A.me.configured);
+  if (A.me.staff && A.me.staff.locked) return codeView(A.me);
   try { A.config = await api('GET', '/api/admin/config'); await loadAcad(); } catch (e) { /* loaded later */ }
   idle.ensure(); route();
 }
 // Same rule as the student side: 20 minutes without activity signs the admin out.
 idle.watch(async () => {
   if (!A.me || !A.me.admin || !idle.expired()) return;
-  A.me = null; try { await api('POST', '/api/admin/logout'); } catch (e) { /* ignore */ }
+  const helper = A.me && !A.me.master; A.me = null; try { await api('POST', '/api/admin/logout'); if (helper) await api('POST', '/api/logout'); } catch (e) { /* ignore */ }
   toast('Signed out after 20 minutes without activity.', 'bad'); start();
 });
 start();
