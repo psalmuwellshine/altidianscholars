@@ -1,5 +1,5 @@
 /* Chat rooms: a list of rooms the student may enter, and a live conversation. */
-import { html, raw, esc, icon, api, toast, avatar, ago, confirmBox, debounce } from '../core/ui.js';
+import { html, raw, esc, icon, api, toast, avatar, ago, confirmBox, debounce, dialog } from '../core/ui.js';
 import { emptyState, hasPlace } from './shared.js';
 import { questionCard } from './discuss.js';
 
@@ -7,6 +7,9 @@ let es = null; let poll = null; let listTimer = null; let cur = null; // cur = t
 let rooms = []; let me = ''; let dms = []; let dmEnabled = true; let dmOff = false;
 const byId = new Map(); // messages on screen, by id
 const EMOJIS = ['\u{1F44D}', '\u2764\uFE0F', '\u{1F602}', '\u{1F62E}', '\u{1F622}', '\u{1F64F}'];
+const asAdminOn = () => { try { return localStorage.getItem('alt-chat-as') === '1'; } catch (e) { return false; } };
+export const getCur = () => cur;
+export const pushMsg = (m) => append(m);
 const isDm = () => !!(cur && cur.data.room.kind === 'dm');
 
 /* ---------- helpers ---------- */
@@ -58,11 +61,12 @@ function msgHtml(m, prev) {
       ${mine ? '' : (grouped ? html`<span class="av-gap"></span>` : avLink)}
       <div class="mb">
         ${grouped ? '' : html`<div class="mh"><b>${mine ? 'You' : m.name}</b>${m.admin ? html`<span class="chip gold-tag">Admin</span>` : ''}<time>${hhmm(m.at)}</time></div>`}
-        <div class="bubble${m.question ? ' has-q' : ''}" data-action="chat-menu" data-id="${m.id}">${m.reply ? html`<button type="button" class="quote" data-action="chat-jump" data-id="${m.reply.id}"><b>${m.reply.uid === me ? 'You' : m.reply.name}</b><span>${m.reply.text}</span></button>` : ''}${m.question ? questionCard(m) : linkify(m.text)}</div>
+        <div class="bubble${m.question ? ' has-q' : ''}" data-action="chat-menu" data-id="${m.id}">${m.reply ? html`<button type="button" class="quote" data-action="chat-jump" data-id="${m.reply.id}"><b>${m.reply.uid === me ? 'You' : m.reply.name}</b><span>${m.reply.text}</span></button>` : ''}${m.img ? imgHtml(m) : ''}${m.question ? questionCard(m) : (m.text ? linkify(m.text) : '')}</div>
         <div class="rx-wrap">${rxHtml(m)}</div>
         <div class="macts">${grouped ? html`<time>${hhmm(m.at)}</time>` : ''}<button type="button" data-action="chat-reply" data-id="${m.id}">Reply</button>${mine ? html`<button type="button" data-action="chat-del" data-id="${m.id}">Delete</button>` : (m.admin ? '' : html`<button type="button" data-action="chat-report" data-id="${m.id}">Report</button>`)}</div>
       </div></div>`;
 }
+const imgHtml = (m) => html`<img class="chat-img" src="/chat-img/${m.img.id}" alt="Picture shared in this room (removed after 30 days)" loading="lazy" data-action="chat-img-open" data-src="/chat-img/${m.img.id}">`;
 function closeMenu() { document.getElementById('cmenu')?.remove(); }
 function showReply() {
   const bar = document.getElementById('replybar'); if (!bar) return;
@@ -122,13 +126,23 @@ function listHtml(activeId) {
   const seen = seenMap();
   return html`<div class="chat-head"><h2>Chat</h2></div>
     <div class="list-h">Rooms</div>
-    <div class="room-list" role="list">${rooms.map((r) => {
+    <div class="room-list" role="list">${rooms.filter((r) => r.kind !== 'group').map((r) => {
       const unread = r.last && r.last.uid !== me && r.last.at > (seen[r.id] || 0) && r.id !== activeId;
       return html`<a class="room-row ${r.id === activeId ? 'on' : ''}" role="listitem" href="#/chat/${r.id}">
         <span class="room-ic ${r.kind}">${icon(r.kind === 'general' ? 'users' : r.kind === 'custom' ? 'bell' : 'book', 20)}</span>
         <span class="grow"><b>${r.name}</b>${r.readOnly ? html` <span class="chip grey">Read only</span>` : ''}<br><span class="tiny muted rp">${r.last ? r.last.name + ': ' + r.last.text : r.desc}</span></span>
         <span class="room-meta">${r.last ? html`<span class="tiny muted">${ago(r.last.at).replace(' ago', '')}</span>` : ''}${unread ? html`<i class="dot" aria-label="Unread messages"></i>` : ''}${r.online ? html`<span class="tiny on-n">${r.online} online</span>` : ''}</span></a>`;
     })}</div>
+    <div class="list-h">My study rooms</div>
+    <div class="room-list" role="list">${rooms.filter((r) => r.kind === 'group').map((r) => {
+      const unread = r.last && r.last.uid !== me && r.last.at > (seen[r.id] || 0) && r.id !== activeId;
+      return html`<a class="room-row ${r.id === activeId ? 'on' : ''}" role="listitem" href="#/chat/${r.id}">
+        <span class="room-ic group">${icon('users', 20)}</span>
+        <span class="grow"><b>${r.name}</b><br><span class="tiny muted rp">${r.last ? r.last.name + ': ' + (r.last.text || 'Picture') : r.desc}</span></span>
+        <span class="room-meta">${r.last ? html`<span class="tiny muted">${ago(r.last.at).replace(' ago', '')}</span>` : ''}${unread ? html`<i class="dot" aria-label="Unread messages"></i>` : ''}</span></a>`;
+    })}</div>
+    <div class="row gap-s grp-btns"><a class="btn ghost small" href="#/groups">${icon('plus', 16)} Study groups: make or join one</a></div>
+    ${rooms.some((r) => r.kind === 'group') ? '' : html`<p class="tiny muted" style="padding:6px 16px">Make a private room for your study group and invite friends with a code. Only members can see it, and admins do not join.</p>`}
     ${!hasPlace(window.__altUser) ? html`<p class="tiny muted" style="padding:12px 16px">Add your department and level in <a href="#/profile">your profile</a> to join your department and class rooms.</p>` : ''}
     ${dmSection(activeId, seen)}`;
 }
@@ -140,15 +154,16 @@ async function refreshList() {
 /* ---------- conversation ---------- */
 function mainHtml(d) {
   const r = d.room; const dm = r.kind === 'dm';
+  const grp = r.kind === 'group'; const asAdmin = d.staff && (d.adminOnly || asAdminOn());
   const composer = d.canPost
-    ? html`<div class="replybar" id="replybar" hidden></div><form class="composer" data-submit="chat-send" novalidate><label class="sr" for="chat-in">Message</label><textarea id="chat-in" rows="1" maxlength="600" placeholder="Message ${r.name}" enterkeyhint="send" autocomplete="off"></textarea><button class="btn primary icon-send" type="submit" aria-label="Send">${icon('send', 20)}</button></form>`
+    ? html`<div class="replybar" id="replybar" hidden></div>${d.staff ? html`<div class="as-bar tiny"><span>${d.adminOnly ? 'This room is for admins. You post as an admin.' : 'Posting as'}</span>${d.adminOnly ? '' : html`<button type="button" class="as-opt ${asAdmin ? '' : 'on'}" data-action="chat-as" data-v="0">Student</button><button type="button" class="as-opt ${asAdmin ? 'on' : ''}" data-action="chat-as" data-v="1">Admin</button>`}</div>` : ''}<form class="composer" data-submit="chat-send" novalidate>${grp ? html`<button type="button" class="icon-btn pic-btn" data-action="chat-pic" aria-label="Send a picture">${icon('image', 20)}</button><input type="file" id="chat-pic-in" accept="image/*" hidden data-change="chat-pic-pick">` : ''}<label class="sr" for="chat-in">Message</label><textarea id="chat-in" rows="1" maxlength="600" placeholder="Message ${r.name}" enterkeyhint="send" autocomplete="off"></textarea><button class="btn primary icon-send" type="submit" aria-label="Send">${icon('send', 20)}</button></form>`
     : html`<div class="composer off">${d.muted ? 'An admin has muted you, so you can read but not post.' : (d.blockedMsg || 'Only admins can post in this room.')}</div>`;
   const head = dm
     ? html`<div class="chat-head room"><a class="icon-btn back" href="#/chat" aria-label="Back to chats">${icon('back', 20)}</a>${avatar(r.other.name, r.other.avatar, 'sm')}
       <div class="grow"><h3>${r.name}</h3><p class="tiny muted"><span id="online">${d.online >= 2 ? 'Online now' : 'Offline'}</span> · Personal chat</p></div>
       <button type="button" class="btn ghost small" data-action="dm-block" data-uid="${r.other.id}" data-state="${d.iBlocked ? 1 : 0}">${d.iBlocked ? 'Unblock' : 'Block'}</button></div>`
     : html`<div class="chat-head room"><a class="icon-btn back" href="#/chat" aria-label="Back to rooms">${icon('back', 20)}</a>
-      <div class="grow"><h3>${r.name}</h3><p class="tiny muted"><span id="online">${d.online}</span> online${r.desc ? ' · ' + r.desc : ''}</p></div></div>`;
+      <div class="grow"><h3>${r.name}</h3><p class="tiny muted"><span id="online">${d.online}</span> online${r.desc ? ' · ' + r.desc : ''}</p></div>${grp ? html`<a class="btn ghost small" href="#/group/${r.groupId}">Group</a>` : ''}</div>`;
   return html`${head}
     <div class="msgs" id="msgs" aria-live="polite">${d.messages.length ? '' : html`<div class="empty-chat">${icon('chat', 34)}<p>${dm ? html`No messages yet.<br>Say hello to ${r.name}.` : html`No messages yet.<br>Be the first to say hello.`}</p></div>`}</div>
     <div class="conn" id="conn" hidden>Reconnecting…</div>
@@ -217,7 +232,7 @@ export const actions = {
     const ta = form.querySelector('textarea'); const text = ta.value.trim(); if (!text || !cur) return;
     const btn = form.querySelector('button'); btn.disabled = true;
     try {
-      const r = await api('POST', '/api/chat/send', { room: cur.id, text, replyTo: cur.reply ? cur.reply.id : undefined });
+      const r = await api('POST', '/api/chat/send', { room: cur.id, text, replyTo: cur.reply ? cur.reply.id : undefined, asAdmin: !!(cur.data.staff && asAdminOn()) });
       ta.value = ''; ta.style.height = '46px'; cur.reply = null; showReply(); append(r.message);
     } catch (e) { toast(e.message, 'bad'); }
     btn.disabled = false; ta.focus();
@@ -261,13 +276,20 @@ export const actions = {
   },
   'chat-reply-x'() { if (cur) cur.reply = null; showReply(); },
   async 'chat-copy'(el) {
-    closeMenu(); const m = byId.get(el.dataset.id); if (!m) return;
+    closeMenu(); const m = byId.get(el.dataset.id); if (!m || !m.text) return toast('There is no text to copy.');
     try { await navigator.clipboard.writeText(m.text); toast('Copied.'); } catch (e) { toast('Could not copy. Press and hold the text instead.', 'bad'); }
   },
   'chat-jump'(el) {
     const t = box()?.querySelector(`.m[data-id="${el.dataset.id}"]`);
     if (!t) return toast('That message is further back or was deleted.');
     t.scrollIntoView({ block: 'center', behavior: 'smooth' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1600);
+  },
+  'chat-as'(el, ev, { renderView }) {
+    try { localStorage.setItem('alt-chat-as', el.dataset.v === '1' ? '1' : '0'); } catch (e) { /* ignore */ }
+    document.querySelectorAll('.as-opt').forEach((b) => b.classList.toggle('on', b === el));
+  },
+  'chat-img-open'(el) {
+    dialog(html`<div class="img-view"><img src="${el.dataset.src}" alt="Picture shared in the room"></div><div class="row end" style="margin-top:10px"><button class="btn ghost small" data-close type="button" autofocus>Close</button></div>`, { wide: true });
   },
   'dm-find': debounce(async (el) => {
     const out = document.getElementById('dm-res'); if (!out) return;

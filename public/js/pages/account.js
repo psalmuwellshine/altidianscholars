@@ -6,6 +6,7 @@ import { emptyState, placeFields, placeChange, hasPlace, deptName, facultyName, 
 import { passButton } from './pay.js';
 import * as pk from '../core/passkey.js';
 import { card as offlineCard } from './offlinepage.js';
+import { extras as guardExtras } from './guard.js';
 
 let nextPath = '/';
 const safeNext = (n) => (n && n.startsWith('/') && !n.startsWith('//') ? n : '/');
@@ -124,6 +125,7 @@ export const profile = {
           <p class="small"><b>${r === null ? 'Take a quiz to see your score' : r + '% ready'}</b>${c.accuracy === null ? '' : ' · Accuracy ' + c.accuracy + '%'} · ${c.done}/${plural(c.quizzes, 'quiz', 'quizzes')}</p>
           ${c.next ? html`<a class="btn ${c.next.fresh ? 'primary' : 'ghost'} small" href="#/quiz/${c.next.id}" style="margin-top:8px">${c.next.fresh ? 'Try next: ' : 'Practise: '}${c.next.title}</a>` : ''}</div>`; })}</div></div></details></section>` : ''}
 
+      ${guardExtras(p.user && Object.assign({}, p.user, { staff: user().staff }))}
       <section class="sec folds"><details class="fold"><summary><span class="ico-box">${icon('clock', 20)}</span><span class="grow"><b>Recent activity</b><br><span class="tiny muted">Your latest quizzes and scores</span></span></summary><div class="fold-body">
         ${p.recent.length ? html`<div class="card flat"><ol class="lb">${p.recent.map((a) => html`<li><span class="ico-box ${a.pct >= 70 ? '' : 'brand'}">${icon(a.pct >= 70 ? 'check' : 'refresh', 20)}</span><span class="grow"><b>${a.title}</b><br><span class="tiny muted">${a.course} · ${ago(a.at)}</span></span><span class="pts">${a.correct}/${a.total}</span></li>`)}</ol></div>` : emptyState('clock', 'No activity yet', 'Finish a quiz and it will show up here.')}</div></details></section>
 

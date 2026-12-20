@@ -1,9 +1,11 @@
 /* In-app reader for PDFs and pictures (paid files are view-only; free ones also get a Download button).
    The file is drawn onto canvases inside the page, so there is no Download or Save button,
-   no right-click menu on the pages, and nothing to drag out. It stops casual saving; it cannot stop
-   screenshots or screen recording, which no website can. */
+   no right-click menu on the pages, and nothing to drag out. It stops casual saving. A website cannot stop
+   screenshots or screen recording, so every paid page also carries a faint mark with the student's name and code
+   (drawn into the page picture), which makes a leaked page traceable. */
 import { html, icon, toast, esc } from '../core/ui.js';
 import { embedOf } from '../core/video.js';
+import { wmLabel, stamp } from '../core/watermark.js';
 import { list as savedList } from '../core/offline.js';
 import { addAsk } from './ask.js';
 import { canSpeak, speak, stop as stopSpeech, pause as pauseSpeech, resume as resumeSpeech, speechState, noVoiceHelp } from '../core/speech.js';
@@ -123,6 +125,7 @@ async function showPdf(buf, body, m, S) {
     const canvas = document.createElement('canvas'); canvas.draggable = false;
     sizeCanvas(canvas, cssW, Math.round(base.height * k), scale);
     await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    if (m && m.paid) stamp(canvas.getContext('2d'), canvas.width, canvas.height, wmLabel(S && S.state && S.state.user));
     slot.style.height = canvas.style.height; slot.textContent = ''; slot.appendChild(canvas);
   };
   // Pages are drawn as they scroll into view, so long PDFs stay light on a phone.
@@ -134,7 +137,7 @@ async function showPdf(buf, body, m, S) {
   if (m && m.fileId && S && current) addAsk({ root: current.root, body, pdf, m, S, close: closeViewer });
 }
 
-async function showImage(buf, type, body) {
+async function showImage(buf, type, body, m, S) {
   const bmp = await createImageBitmap(new Blob([buf], { type }));
   const cssW = Math.min(body.clientWidth - 16, 900, bmp.width);
   const cssH = Math.round(cssW * (bmp.height / bmp.width));
@@ -142,6 +145,7 @@ async function showImage(buf, type, body) {
   const scale = Math.min(window.devicePixelRatio || 1, 3, bmp.width / cssW);
   sizeCanvas(canvas, cssW, cssH, scale);
   canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  if (m && m.paid) stamp(canvas.getContext('2d'), canvas.width, canvas.height, wmLabel(S && S.state && S.state.user));
   const slot = document.createElement('div'); slot.className = 'v-page'; slot.appendChild(canvas); body.appendChild(slot);
 }
 
@@ -165,7 +169,7 @@ async function openViewer(m, S) {
     if (!current || current.root !== root) return; // closed while loading
     body.textContent = '';
     if (type === 'application/pdf') await showPdf(buf, body, m, S);
-    else if (type.startsWith('image/')) await showImage(buf, type, body);
+    else if (type.startsWith('image/')) await showImage(buf, type, body, m, S);
     else throw new Error('This file type cannot be viewed here.');
   } catch (e) {
     if (current && current.root === root) body.innerHTML = '<p class="v-msg"></p>', body.firstChild.textContent = e.message || 'Could not open this file.';

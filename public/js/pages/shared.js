@@ -4,6 +4,7 @@ import { embedOf } from '../core/video.js';
 import { reportButton } from './report.js';
 import { markBtn } from './more.js';
 import { fileBtn } from './viewer.js';
+import { wmStyle } from '../core/watermark.js';
 import { html, raw, icon, esc, kindLabel, kindIcon, eventDate, todayKey, pct, initial, avatar } from '../core/ui.js';
 
 const naira = (n) => '₦' + Number(n || 0).toLocaleString('en-NG');
@@ -14,8 +15,8 @@ export function resourceCard(m) {
       <div class="top grow"><span class="chip">${m.course}</span><span class="chip grey">${kindLabel[m.kind] || 'Resource'}</span>${m.pinned ? html`<span class="chip brand">${icon('pin', 13)} Pinned</span>` : ''}${m.paid ? html`<span class="chip ${m.locked ? 'bad' : 'good'}">${icon(m.locked ? 'lock' : 'check', 13)} ${m.locked ? naira(m.price) : 'Unlocked'}</span>` : ''}</div></div>
     <h3>${m.title}</h3>
     ${m.by ? html`<p class="tiny muted shared-by">${icon('users', 13)} Shared by ${m.by}</p>` : ''}
-    ${m.note ? html`<p class="note">${m.note}</p>` : ''}
-    ${m.locked ? html`<div class="go"><button class="btn gold small" data-action="unlock" data-id="${m.id}" type="button">${icon('lock', 16)} Unlock</button></div>` : html`<div class="go row wrap-r gap-s">
+    ${m.note ? html`<p class="note" style="${m.paid ? wmStyle(window.__altUser) : ''}">${m.note}</p>` : ''}
+    ${m.locked ? html`<div class="go"><button class="btn gold small" data-action="unlock" data-id="${m.id}" type="button">${icon('lock', 16)} Unlock</button></div>` : m.needApp ? html`<div class="go"><button class="btn gold small" data-action="get-app" data-id="${m.id}" type="button">${icon('phone', 16)} Open in the Altidian app</button></div>` : html`<div class="go row wrap-r gap-s">
       ${m.fileId ? fileBtn(m) : ''}
       ${m.link && embedOf(m.link) ? html`<button class="btn primary small" data-action="play-video" data-id="${m.id}" type="button">${icon('video', 16)} Watch</button>` : ''}
       ${m.link && !embedOf(m.link) ? html`<a class="btn ${m.fileId ? 'ghost' : 'primary'} small" href="${m.link}" data-track="${m.id}" target="_blank" rel="noopener noreferrer">${icon(m.kind === 'video' ? 'video' : 'link', 16)} ${m.kind === 'video' ? 'Watch' : 'Open link'}</a>` : ''}

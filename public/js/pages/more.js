@@ -93,13 +93,14 @@ export const group = {
       <div class="card flat" style="margin-bottom:16px"><div class="row between wrap-r gap-s"><div><b>Invite code</b><br><span class="mono" style="font-size:1.6rem;letter-spacing:.14em">${g.code}</span></div>
         <button class="btn ghost small" data-action="grp-copy" data-code="${g.code}" data-name="${g.name}" type="button">${icon('share', 15)} Share</button></div>
         <p class="tiny muted" style="margin-top:6px">Anyone with this code can join. Share it only with people you want in.</p></div>
+      <div class="card flat" style="margin-bottom:16px"><h3 style="margin-bottom:6px">Study chat</h3><p class="small muted" style="margin-bottom:8px">A private room just for this group. You can send photos of notes and diagrams.</p><a class="btn primary small" href="#/chat/grp-${g.id}">${icon('chat', 15)} Open study chat</a></div>
       <div class="card flat" style="margin-bottom:16px"><h3 style="margin-bottom:6px">Next meeting</h3><p>${meetLine(g.meet) || 'Not set yet.'}</p>
         ${g.link ? html`<p style="margin-top:8px"><a class="btn primary small" href="${g.link}" target="_blank" rel="noopener noreferrer nofollow">${icon('chat', 15)} Open group chat</a></p>` : ''}
         ${g.owner ? html`<p style="margin-top:8px"><button class="btn ghost small" data-action="grp-edit" data-id="${g.id}" type="button">Edit details</button></p>` : ''}</div>
       <section class="card" style="margin-bottom:16px"><h3 style="margin-bottom:10px">To-do list</h3>
         <form class="row gap-s" data-submit="grp-todo" data-id="${g.id}" novalidate><label class="sr" for="todo-in">New task</label><input id="todo-in" name="text" maxlength="120" placeholder="e.g. Read chapter 4 of Harper" style="flex:1;min-width:0"><button class="btn primary small" type="submit">${icon('plus', 15)} Add</button></form>
         ${g.todos.length ? html`<ul class="todo">${g.todos.map((t) => html`<li class="${t.done ? 'done' : ''}"><button class="todo-chk" data-action="grp-toggle" data-id="${g.id}" data-tid="${t.id}" type="button" aria-label="Mark done">${t.done ? icon('check', 16) : ''}</button><span class="grow">${t.text}<br><span class="tiny muted">${t.by}</span></span><button class="icon-btn small-ic" data-action="grp-todo-del" data-id="${g.id}" data-tid="${t.id}" type="button" aria-label="Remove">${icon('x', 14)}</button></li>`)}</ul>` : html`<p class="muted small" style="margin-top:10px">No tasks yet.</p>`}</section>
-      <section class="card flat"><h3 style="margin-bottom:8px">Members</h3><p>${g.members.map((m) => m.name + (m.owner ? ' (owner)' : '')).join(', ')}</p>
+      <section class="card flat"><h3 style="margin-bottom:8px">Members</h3>${g.owner ? html`<ul class="dev-list">${g.members.map((m) => html`<li><span>${m.name}${m.owner ? ' (owner)' : ''}</span>${m.owner ? '' : html`<button class="btn ghost small" data-action="grp-remove" data-id="${g.id}" data-name="${m.name}" type="button">Remove</button>`}</li>`)}</ul>` : html`<p>${g.members.map((m) => m.name + (m.owner ? ' (owner)' : '')).join(', ')}</p>`}
         <p style="margin-top:12px" class="row gap-s wrap-r"><button class="btn ghost small" data-action="grp-leave" data-id="${g.id}" type="button">Leave group</button>${g.owner ? html`<button class="btn ghost small" data-action="grp-delete" data-id="${g.id}" type="button">Delete group</button>` : ''}</p></section>`;
   },
 };
@@ -166,7 +167,7 @@ export const actions = {
     const m = S.state.materials.find((x) => x.id === el.dataset.id); if (!m) return;
     const long = (m.note || '').length > 140;
     const { box } = dialog(html`<div class="sheet"><h3>${m.title}</h3><p class="tiny muted">${m.course}</p><div class="more-list">
-      ${m.locked ? html`<button class="btn gold" data-action="unlock" data-id="${m.id}" data-close type="button">${icon('lock', 16)} Unlock</button>` : html`
+      ${m.locked ? html`<button class="btn gold" data-action="unlock" data-id="${m.id}" data-close type="button">${icon('lock', 16)} Unlock</button>` : m.needApp ? html`<button class="btn gold" data-action="get-app" data-id="${m.id}" data-close type="button">${icon('phone', 16)} Open in the Altidian app</button>` : html`
       ${(long || (m.note && (m.fileId || m.link))) ? html`<button class="btn ghost" data-action="read" data-id="${m.id}" data-close type="button">${icon('file', 16)} Read notes</button>` : ''}
       ${canSave(m) ? html`<button class="btn ghost save-off ${isSaved(m.id) ? 'on' : ''}" data-action="save-offline" data-id="${m.id}" type="button">${isSaved(m.id) ? 'Saved ✓ (tap to remove)' : 'Save offline'}</button>` : ''}
       ${markBtn('m', m.id)}`}
@@ -226,6 +227,7 @@ export const actions = {
   async 'grp-todo'(form, ev, { renderView }) { await withMsg(form, async () => { const text = new FormData(form).get('text'); if (!String(text).trim()) throw new Error('Write the task first.'); await api('POST', '/api/groups/' + form.dataset.id + '/todos', { text }); renderView(); }); },
   async 'grp-toggle'(el, ev, { renderView }) { try { await api('POST', `/api/groups/${el.dataset.id}/todos/${el.dataset.tid}/toggle`); renderView(); } catch (e) { toast(e.message, 'bad'); } },
   async 'grp-todo-del'(el, ev, { renderView }) { try { await api('DELETE', `/api/groups/${el.dataset.id}/todos/${el.dataset.tid}`); renderView(); } catch (e) { toast(e.message, 'bad'); } },
+  async 'grp-remove'(el, ev, { go }) { if (!(await confirmBox({ title: 'Remove ' + el.dataset.name + '?', text: 'They leave the group and the invite code changes, so they cannot rejoin with the old one.', yes: 'Remove' }))) return; try { await api('POST', `/api/groups/${el.dataset.id}/remove`, { name: el.dataset.name }); toast('Removed. The invite code is new.'); go('/group/' + el.dataset.id); } catch (e) { toast(e.message, 'bad'); } },
   async 'grp-leave'(el, ev, { go }) { if (!(await confirmBox({ title: 'Leave this group?', text: 'You can rejoin later with the code.', yes: 'Leave' }))) return; try { await api('POST', `/api/groups/${el.dataset.id}/leave`); go('/groups'); } catch (e) { toast(e.message, 'bad'); } },
   async 'grp-delete'(el, ev, { go }) { if (!(await confirmBox({ title: 'Delete this group?', text: 'It is removed for every member.', yes: 'Delete', danger: true }))) return; try { await api('DELETE', '/api/groups/' + el.dataset.id); go('/groups'); } catch (e) { toast(e.message, 'bad'); } },
   async 'pay-confirm'(el, ev, { load, renderView }) {

@@ -1,4 +1,5 @@
 import { fileBtn } from './viewer.js';
+import { wmStyle } from '../core/watermark.js';
 import { listVoices, voiceId, chooseVoice, stop as stopSp, canSpeak, speak, pause as pauseSpeech, resume as resumeSpeech, speechState, nextRate, rateLabel, noVoiceHelp } from '../core/speech.js';
 import { html, icon, dialog, kindLabel, debounce, mount, toast } from '../core/ui.js';
 import { stop as stopSpeech } from '../core/speech.js';
@@ -46,7 +47,7 @@ export const actions = {
   read(el, ev, { S }) {
     const m = S.state.materials.find((x) => x.id === el.dataset.id); if (!m) return;
     dialog(html`<div class="row gap-s wrap-r" style="margin-bottom:10px"><span class="chip">${m.course}</span><span class="chip grey">${kindLabel[m.kind] || 'Resource'}</span></div>
-      <h3>${m.title}</h3><div class="${m.paid ? 'no-copy' : ''}" style="white-space:pre-line;margin:12px 0 20px;line-height:1.65">${m.note || ''}</div>
+      <h3>${m.title}</h3><div class="${m.paid ? 'no-copy' : ''}" style="white-space:pre-line;margin:12px 0 20px;line-height:1.65;${m.paid ? wmStyle(S.state.user) : ''}">${m.note || ''}</div>
       ${canSpeak() && m.note ? html`<div class="row gap-s listen-row" style="margin:-6px 0 14px"><button class="btn ghost small" data-action="sp-note" data-id="${m.id}" type="button">${icon('volume', 16)} <span>Listen</span></button><button class="btn ghost small sp-rate" data-action="sp-rate" type="button" title="Reading speed">${rateLabel()}</button><button class="btn ghost small" data-action="sp-voice" type="button">Voice</button></div>` : ''}
       <div class="row end gap-s wrap-r">${m.fileId ? fileBtn(m) : ''}
       ${m.link ? html`<a class="btn ghost small" href="${m.link}" data-track="${m.id}" target="_blank" rel="noopener noreferrer">${icon('link', 16)} Open link</a>` : ''}
