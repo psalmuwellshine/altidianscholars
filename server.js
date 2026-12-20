@@ -78,13 +78,26 @@ async function main() {
     if (!s || !H.okId(s.id)) return null;
     const u = await store.get('users', s.id);
     if (!u || u.disabled || (u.sv || 0) !== s.version) return null;
+    // A device that was signed out because the student logged in on too many others.
+    if (s.did && Array.isArray(u.devices) && !u.devices.some((d) => d.id === s.did)) { req._kicked = true; return null; }
     return u;
   }
 
+  // Who is making an admin request. The main admin has the password; a staff member is a student
+  // with ticked permissions. A route asks for a permission name, or true (main admin only).
+  async function adminWho(req, need) {
+    if (H.isAdmin(req)) return { master: true };
+    if (typeof need !== 'string') return null;
+    const u = await userOf(req);
+    if (!u || !u.staff || !Array.isArray(u.staff.perms)) return null;
+    if (!H.staffUnlocked(req, u)) return null; // signed in as a student, but the admin code has not been entered here
+    if (need !== 'any' && !u.staff.perms.includes(need)) return null;
+    return { master: false, user: u };
+  }
   const stats = require('./lib/stats')(store);
   require('./routes/public')({ route, store, send, userOf, fileTypes: FILE_TYPES, stats });
   const push = require('./lib/push')(store);
-  require('./routes/admin')({ route, store, send, push });
+  require('./routes/admin')({ route, store, send, push, userOf });
   require('./routes/chat')({ route, store, send, userOf, push });
   require('./routes/community')({ route, store, send, userOf, push });
   require('./routes/extras')({ route, store, send, userOf, push, stats });
@@ -118,7 +131,16 @@ async function main() {
       }
       if (matched) {
         const { r, params } = matched;
-        if (r.opts.admin && !H.isAdmin(req)) throw new HttpError(401, 'Admin login required.');
+        if (r.opts.admin) {
+          const who = await adminWho(req, r.opts.admin);
+          if (!who) throw new HttpError(401, 'Admin login required.');
+          if (!who.master) {
+            req.staffUser = who.user;
+            if (req.method !== 'GET' && req.method !== 'HEAD') { // everything a staff member changes is written to a log the main admin can read
+              try { await store.put('audit', { id: H.newId(), at: Date.now(), uid: who.user.id, name: who.user.username, method: req.method, path: pathname }); } catch (e) { /* the log is best effort */ }
+            }
+          }
+        }
         if (r.opts.limit && H.limited(req, ...r.opts.limit)) throw new HttpError(429, 'Too many requests. Please wait a bit and try again.');
         const raw = r.opts.raw ? await H.readRaw(req) : null;
         const body = !raw && ['POST', 'PUT'].includes(req.method) ? await H.readJson(req) : {};
