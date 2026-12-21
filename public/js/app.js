@@ -64,6 +64,7 @@ export async function load() {
     S.offline = false; S.pinMode = false;
     window.__altUser = S.state.user;
     if (S.state.user && S.state.user.staff) guard.tellAdmin(S.state.user);
+    if (S.state.user && S.state.user.mustChange) guard.forceNewPassword(S.state.user);
     if (S.state.kicked) { S.cutOff = true; setTimeout(() => toast('You were signed out because your account was opened on more devices than allowed. Log in again, or sign out your other devices from your profile.', 'bad'), 400); }
     saveSnapshot(S.state);
   } catch (e) {
