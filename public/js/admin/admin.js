@@ -34,11 +34,13 @@ const SECTIONS = [
   { id: 'board', label: 'Leaderboard', icon: 'trophy' },
   { id: 'settings', label: 'Site settings', icon: 'settings' },
   { id: 'staff', label: 'Admins and permissions', icon: 'shield' },
+  { id: 'activity', label: 'Admin activity', icon: 'clock' },
   { id: 'backup', label: 'Backup', icon: 'download' },
 ];
 // An admin (a student with admin permissions) only sees the sections their permissions allow. The main admin sees everything.
 const PERM_OF = { overview: 'analytics', signups: 'analytics', analytics: 'analytics', students: 'students', academics: 'academics', materials: 'content', quizzes: 'content', events: 'notices', notice: 'notices', timetable: 'notices', uploads: 'uploads', chat: 'moderation', reports: 'moderation', board: 'moderation' };
 const isMaster = () => !A.me || A.me.master;
+const canDo = (perm) => isMaster() || !!(A.me && A.me.staff && A.me.staff.perms.includes(perm));
 const allowed = (id) => !A.me || A.me.master || (PERM_OF[id] && A.me.staff && A.me.staff.perms.includes(PERM_OF[id]));
 const firstAllowed = () => (SECTIONS.find((s) => allowed(s.id)) || {}).id || 'overview';
 const A = { me: null, config: null, acad: { faculties: [], departments: [], courses: [] }, cache: {}, search: '', dept: '', level: '' };
@@ -99,9 +101,25 @@ const head = (title, sub, actions) => html`<div class="bar-top"><div><h1 style="
 const empty = (ic, t, s) => html`<div class="empty">${icon(ic, 34)}<h3>${t}</h3><p>${s}</p></div>`;
 
 /* ---------- sections ---------- */
+const ACT = { uid: '', from: '', to: '', q: '', skip: 0 };
+const lagos = (t) => { const d = new Date(t); const o = { timeZone: 'Africa/Lagos' }; return { day: d.toLocaleDateString('en-GB', Object.assign({ weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }, o)), time: d.toLocaleTimeString('en-GB', Object.assign({ hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }, o)) }; };
 const views = {
+  async activity() {
+    const qs = new URLSearchParams({ uid: ACT.uid, from: ACT.from, to: ACT.to, q: ACT.q, skip: String(ACT.skip) });
+    const r = await api('GET', '/api/admin/audit?' + qs.toString());
+    return html`${head('Admin activity', 'Everything your student admins changed, with the date and time (Nigeria time). Newest first.')}
+      <section class="sec"><form class="card row gap-s wrap-r" data-submit="act-filter" novalidate style="align-items:flex-end">
+        <label class="field" style="margin:0"><span>Admin</span><select name="uid"><option value="">Everyone</option>${r.admins.map((a) => html`<option value="${a.uid}" ${ACT.uid === a.uid ? raw('selected') : ''}>${a.name}</option>`)}</select></label>
+        <label class="field" style="margin:0"><span>From</span><input type="date" name="from" value="${ACT.from}"></label>
+        <label class="field" style="margin:0"><span>To</span><input type="date" name="to" value="${ACT.to}"></label>
+        <label class="field" style="margin:0;flex:1;min-width:150px"><span>Search</span><input name="q" value="${ACT.q}" placeholder="e.g. password, a student's name" autocomplete="off"></label>
+        <button class="btn primary" type="submit">Show</button><button class="btn ghost" data-action="act-clear" type="button">Clear</button></form></section>
+      <section class="sec">${r.rows.length ? html`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date and time</th><th>Admin</th><th>What they did</th></tr></thead><tbody>${r.rows.map((a) => { const w = lagos(a.at); return html`<tr><td style="white-space:nowrap"><b>${w.day}</b><br><span class="muted small">${w.time}</span></td><td><b>${a.name}</b></td><td>${a.label || (a.method + ' ' + a.path)}${a.target ? html` · <b>${a.target}</b>` : ''}${a.detail ? html`<br><span class="small muted">${a.detail}</span>` : ''}${a.status >= 400 ? html` <span class="chip bad">Blocked</span>` : ''}</td></tr>`; })}</tbody></table></div>
+        <div class="row gap-s" style="margin-top:12px;align-items:center"><span class="muted small">Showing ${ACT.skip + 1} to ${ACT.skip + r.rows.length} of ${r.total}</span>${ACT.skip > 0 ? html`<button class="btn ghost small" data-action="act-page" data-skip="${Math.max(0, ACT.skip - 100)}" type="button">Newer</button>` : ''}${ACT.skip + 100 < r.total ? html`<button class="btn ghost small" data-action="act-page" data-skip="${ACT.skip + 100}" type="button">Older</button>` : ''}</div>`
+        : empty('clock', 'Nothing yet', 'When your admins change something, it shows up here.')}</section>`;
+  },
   async staff() {
-    const [s, log] = await Promise.all([api('GET', '/api/admin/staff'), api('GET', '/api/admin/audit')]);
+    const s = await api('GET', '/api/admin/staff');
     const permBoxes = (sel) => Object.keys(s.perms).map((k) => html`<label class="check small" style="margin:6px 0"><input type="checkbox" name="perm" value="${k}" ${sel && sel.includes(k) ? raw('checked') : ''}> ${s.perms[k]}</label>`);
     return html`${head('Admins and permissions', 'Give a student part of the admin powers. They sign in with their own student account, and everything they change is logged.')}
       <section class="sec"><div class="card"><h3 style="margin-bottom:8px">Add or change an admin</h3>
@@ -110,12 +128,11 @@ const views = {
           <label class="field"><span>Title shown on their profile (optional)</span><input name="title" maxlength="30" placeholder="e.g. Content admin"></label>
           <label class="field"><span>Admin code</span><span class="row gap-s"><input name="code" maxlength="20" autocomplete="off" autocapitalize="off" placeholder="6 to 20 letters or numbers" style="flex:1;min-width:0"><button class="btn ghost small" data-action="staff-gen" type="button">Make one</button></span><small class="tiny muted">They type this every time they open the admin tools, so a stolen login is not enough. Give it to them in person or privately. Leave it empty to keep their current code; typing a new one signs them out of admin tools.</small></label>
           <div style="margin:8px 0 12px"><b class="small">They may</b> <button class="btn ghost small" data-action="staff-all" type="button">Tick everything</button>${permBoxes([])}</div>
-          <p class="tiny muted" style="margin-bottom:12px">Admins can never change prices, payments, backups, site settings, AI keys, student passwords, deleting students, paid access or other admins. Choosing a username that is already an admin replaces their permissions.</p>
+          <p class="tiny muted" style="margin-bottom:12px">Admins can never change prices, payments, backups, site settings, AI keys, deleting students, paid access or other admins. Resetting student passwords is a separate tick, so give it only to admins you fully trust. Choosing a username that is already an admin replaces their permissions.</p>
           <button class="btn primary" type="submit">Save admin</button></form></div></section>
       <section class="sec"><h3 style="margin-bottom:10px">Current admins</h3>
         ${s.staff.length ? html`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Student</th><th>Can do</th><th></th></tr></thead><tbody>${s.staff.map((u) => html`<tr><td><b>${u.username}</b>${u.hasCode ? '' : html` <span class="chip bad">No code yet</span>`}${u.title ? html`<br><span class="tiny muted">${u.title}</span>` : ''}</td><td>${u.perms.map((p) => s.perms[p]).join('; ')}</td><td><button class="btn ghost small" data-action="staff-del" data-id="${u.id}" data-name="${u.username}" type="button">Remove</button></td></tr>`)}</tbody></table></div>` : html`<p class="muted">No helpers yet.</p>`}</section>
-      <section class="sec"><h3 style="margin-bottom:10px">What admins have changed</h3>
-        ${log.length ? html`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead><tbody>${log.slice(0, 60).map((a) => html`<tr><td>${ago(a.at)}</td><td>${a.name}</td><td class="tiny">${a.method} ${a.path.replace('/api/admin/', '')}</td></tr>`)}</tbody></table></div>` : html`<p class="muted">Nothing yet.</p>`}</section>`;
+      <section class="sec"><a class="btn ghost" href="#/activity">${icon('clock', 16)} See everything admins have done</a></section>`;
   },
   async overview() {
     const o = await api('GET', '/api/admin/overview'); const t = o.totals;
@@ -478,8 +495,16 @@ const views = {
           <label class="field"><span>Devices a student can be signed in on at once</span><input name="maxDevices" type="number" min="0" max="5" step="1" value="${c.maxDevices === undefined ? 2 : c.maxDevices}" style="max-width:140px"><small>2 lets a student use a phone and a laptop. A new login signs out the oldest device. 0 means no limit.</small></label>
           ${tg('appEnforce', c.appEnforce, 'Notes marked "App only" open only in the Android app', 'Leave this OFF until the Android app is released. When it is on, students on the website see "Open in the Altidian app" for those notes.')}
           <label class="field" style="margin-top:10px"><span>Link to get the Android app</span><input name="appLink" type="url" maxlength="300" placeholder="https://" value="${c.appLink || ''}"></label></div>
+        <div class="card" style="margin-top:16px"><h3 style="margin-bottom:6px">Come-back reminders</h3><p class="muted small" style="margin-bottom:12px">Students who have stayed away get one short notification about their own classes: new resources or quizzes in their courses, a quiz to beat, or one they have not tried. Only students who allowed notifications receive it, and they can switch it off.</p>
+          ${tg('winbackOn', c.winbackOn !== false, 'Send come-back reminders', 'Nobody is reminded until they have been away for the days below, counted from the day this is first turned on.')}
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:10px">
+          <label class="field"><span>Days away before the first reminder</span><input name="winbackDays" type="number" min="2" max="30" value="${c.winbackDays || 4}"></label>
+          <label class="field"><span>Days between reminders</span><input name="winbackGap" type="number" min="2" max="60" value="${c.winbackGap || 7}"></label>
+          <label class="field"><span>Most reminders before they return</span><input name="winbackMax" type="number" min="1" max="10" value="${c.winbackMax || 3}"></label>
+          <label class="field"><span>Hour sent (Nigeria time, 6 to 21)</span><input name="winbackHour" type="number" min="6" max="21" value="${c.winbackHour === undefined ? 17 : c.winbackHour}"></label></div>
+          <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button class="btn ghost" type="button" data-action="winback-preview">Preview who would get one</button><button class="btn ghost" type="button" data-action="winback-run">Send now</button></div></div>
         <div class="card" style="margin-top:16px"><h3 style="margin-bottom:6px">Study groups</h3><p class="muted small" style="margin-bottom:12px">Every study group has a private chat where members can share pictures. Pictures are removed after 30 days.</p>
-          <label class="field"><span>Most students in one study group</span><input name="groupMax" type="number" min="2" max="200" step="1" value="${c.groupMax || 30}" style="max-width:140px"></label></div>
+          <label class="field"><span>Most students in one study group</span><input name="groupMax" type="number" min="2" max="500" step="1" value="${c.groupMax || 300}" style="max-width:140px"></label></div>
         <div class="card" style="margin-top:16px"><h3 style="margin-bottom:6px">Move-over banner</h3><p class="muted small" style="margin-bottom:12px">The "Exam Warriors is now Altidian" banner with a countdown, a first-time welcome pop-up, and a ribbon on the login page. Turn it off when the move is done.</p>
           ${tg('moveOn', c.moveOn, 'Show the move-over banner', 'Stays visible until a week after the countdown day.')}
           ${tg('moveCount', c.moveCount !== false, 'Show the countdown', 'Turn this off to remove the “only on Altidian” countdown but keep the banner. Students still get resources on Telegram as before.')}
@@ -531,7 +556,7 @@ function studentTable(list) {
     <td><div class="actions"><button class="btn ghost small" data-action="stu-view" data-id="${u.id}" type="button">View</button>
     ${isMaster() ? html`<button class="btn ghost small" data-action="stu-access" data-id="${u.id}" type="button">Access</button>` : ''}
     ${isMaster() ? html`<button class="btn ghost small icon" data-action="stu-edit" data-id="${u.id}" type="button" aria-label="Edit ${u.username}">${icon('edit', 16)}</button>` : ''}
-    ${isMaster() ? html`<button class="btn ghost small" data-action="stu-pw" data-id="${u.id}" data-name="${u.username}" type="button">${icon('lock', 15)} Password</button>` : ''}
+    ${canDo('passwords') ? html`<button class="btn ghost small" data-action="stu-pw" data-id="${u.id}" data-name="${u.username}" type="button">${icon('lock', 15)} Password</button>` : ''}
     ${isMaster() ? html`<button class="btn ghost small" data-action="stu-rep" data-id="${u.id}" type="button">${u.rep ? 'Rep ✓' : 'Make rep'}</button>` : ''}
     <button class="btn ghost small" data-action="chat-mute" data-id="${u.id}" data-name="${u.username}" data-state="${u.chatMuted ? 1 : 0}" type="button">${u.chatMuted ? 'Unmute chat' : 'Mute chat'}</button>
     <button class="btn ghost small" data-action="stu-disable" data-id="${u.id}" data-name="${u.username}" data-state="${u.disabled ? 1 : 0}" type="button">${u.disabled ? 'Enable' : 'Disable'}</button>
@@ -731,7 +756,20 @@ const linkHint = (el) => {
   h.style.color = 'var(--good)';
 };
 const actions = {
+  async 'winback-preview'() {
+    try {
+      const r = await api('GET', '/api/admin/winback/preview');
+      const rows = r.sample.map((x) => html`<div class="card" style="margin-top:8px"><b>${x.title}</b><div class="small">${x.body}</div><div class="muted small">To ${x.name}, away ${x.idleDays} days</div></div>`.s).join('');
+      const { box, close } = dialog(html`<h3>Come-back reminders</h3><p>${r.count ? r.count + ' student' + (r.count === 1 ? '' : 's') + ' would get a reminder now. Examples:' : 'No student qualifies right now.'}</p>${raw(rows)}<div class="row" style="margin-top:12px"><button class="btn primary" type="button" data-x>Close</button></div>`);
+      box.querySelector('[data-x]').onclick = close;
+    } catch (e) { toast(e.message, 'bad'); }
+  },
+  async 'winback-run'() {
+    try { const r = await api('POST', '/api/admin/winback/run'); toast(r.sent + ' reminder' + (r.sent === 1 ? '' : 's') + ' sent.', 'ok'); } catch (e) { toast(e.message, 'bad'); }
+  },
   'staff-gen'(el) { const f = el.closest('form'); const c = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join(''); f.querySelector('[name=code]').value = c; toast('Code made: ' + c + '. Copy it now; it cannot be shown again.'); },
+  'act-clear'() { Object.assign(ACT, { uid: '', from: '', to: '', q: '', skip: 0 }); reload(); },
+  'act-page'(el) { ACT.skip = Number(el.dataset.skip) || 0; reload(); },
   'staff-all'(el) { el.closest('form').querySelectorAll('input[type=checkbox]').forEach((c) => { c.checked = true; }); },
   async 'staff-del'(el) {
     if (!(await confirmBox({ title: 'Remove ' + el.dataset.name + ' as an admin?', text: 'They go back to being an ordinary student straight away.', yes: 'Remove', danger: true }))) return;
@@ -826,9 +864,10 @@ const actions = {
       <div class="row end gap" style="margin-top:18px">${isMaster() ? html`<button class="btn ghost small" data-action="stu-clear" data-id="${el.dataset.id}" data-name="${p.user.username}" type="button">Clear scores</button>` : ''}<button class="btn primary" data-close type="button">Close</button></div>`, { wide: true });
   },
   async 'stu-pw'(el) {
-    const { box, close } = dialog(html`<h3>Set a new password</h3><p class="muted">For <b>${el.dataset.name}</b>. They will be signed out everywhere. Tell them the new password privately.</p><div class="msg alert bad" hidden role="alert"></div>
-      <form data-submit="stu-pw-save" data-id="${el.dataset.id}" novalidate><label class="field"><span>New password (6+ characters)</span><input name="pw" type="text" minlength="6" autocomplete="off" autofocus></label>
-      <div class="row end gap"><button class="btn ghost" data-close type="button">Cancel</button><button class="btn primary" type="submit">Set password</button></div></form>`);
+    const m = isMaster();
+    const { box, close } = dialog(html`<h3>Reset password</h3><p class="muted">For <b>${el.dataset.name}</b>. They will be signed out everywhere. ${m ? 'Type a password, or leave it empty and the app makes a temporary one.' : 'The app makes a temporary password. You will see it once.'} They must choose their own the first time they sign in with a temporary one.</p><div class="msg alert bad" hidden role="alert"></div>
+      <form data-submit="stu-pw-save" data-id="${el.dataset.id}" data-name="${el.dataset.name}" novalidate>${m ? html`<label class="field"><span>New password (optional, 6+ characters)</span><input name="pw" type="text" minlength="6" autocomplete="off"></label>` : ''}
+      <div class="row end gap"><button class="btn ghost" data-close type="button">Cancel</button><button class="btn primary" type="submit">${m ? 'Reset password' : 'Make temporary password'}</button></div></form>`);
     box.querySelector('form').closeFn = close;
   },
   async 'stu-disable'(el) {
@@ -918,6 +957,7 @@ const actions = {
 };
 
 const submits = {
+  'act-filter'(form) { ACT.uid = val(form, 'uid'); ACT.from = val(form, 'from'); ACT.to = val(form, 'to'); ACT.q = val(form, 'q'); ACT.skip = 0; reload(); },
   async 'staff-unlock'(form) { await busy(form, async () => { await api('POST', '/api/admin/unlock', { code: new FormData(form).get('code') }); start(); }); },
   async 'staff-save'(form) {
     await busy(form, async () => {
@@ -966,7 +1006,11 @@ const submits = {
     await busy(form, async () => { await api('POST', '/api/admin/login', { password: new FormData(form).get('password') }); start(); });
   },
   async 'stu-pw-save'(form) {
-    await busy(form, async () => { await api('POST', `/api/admin/users/${form.dataset.id}/password`, { newPassword: val(form, 'pw') }); form.closeFn(); toast('Password updated.'); });
+    await busy(form, async () => {
+      const r = await api('POST', `/api/admin/users/${form.dataset.id}/password`, { newPassword: isMaster() ? val(form, 'pw') : '' }); const who = form.dataset.name; form.closeFn();
+      if (r.temp) dialog(html`<div class="sheet"><h3>Temporary password for ${who}</h3><p class="mono" style="font-size:1.6rem;letter-spacing:.1em;margin:10px 0">${r.temp}</p><p class="small muted">Tell ${who} privately. It cannot be shown again. They will be asked to choose their own password when they sign in. This reset is recorded in Admin activity.</p><div class="row end"><button class="btn primary" data-close type="button">Done</button></div></div>`);
+      else toast('Password updated.');
+    });
   },
   async 'pk-save'(form) {
     await busy(form, async () => {
@@ -1064,7 +1108,7 @@ const submits = {
   async 'settings-save'(form) {
     await busy(form, async () => {
       const body = { siteName: val(form, 'siteName'), tagline: val(form, 'tagline'), motto: val(form, 'motto'), heroTitle: val(form, 'heroTitle'), heroText: val(form, 'heroText'), footerText: val(form, 'footerText'),
-        registrationOpen: chk(form, 'registrationOpen'), requireLogin: chk(form, 'requireLogin'), leaderboardEnabled: chk(form, 'leaderboardEnabled'), chatEnabled: chk(form, 'chatEnabled'), dmEnabled: chk(form, 'dmEnabled'), contribEnabled: chk(form, 'contribEnabled'), contribPoints: val(form, 'contribPoints'), maxDevices: val(form, 'maxDevices'), appEnforce: chk(form, 'appEnforce'), appLink: val(form, 'appLink'), groupMax: val(form, 'groupMax'), moveOn: chk(form, 'moveOn'), paystackOn: chk(form, 'paystackOn'), moveCount: chk(form, 'moveCount'), moveEnds: val(form, 'moveEnds'), moveTitle: val(form, 'moveTitle'), moveText: val(form, 'moveText'), payBank: val(form, 'payBank'), payAccountNumber: val(form, 'payAccountNumber'), payAccountName: val(form, 'payAccountName'), payNote: val(form, 'payNote'), passPrice: val(form, 'passPrice'), passMin: val(form, 'passMin'), passEnds: val(form, 'passEnds'),
+        registrationOpen: chk(form, 'registrationOpen'), requireLogin: chk(form, 'requireLogin'), leaderboardEnabled: chk(form, 'leaderboardEnabled'), chatEnabled: chk(form, 'chatEnabled'), dmEnabled: chk(form, 'dmEnabled'), contribEnabled: chk(form, 'contribEnabled'), contribPoints: val(form, 'contribPoints'), maxDevices: val(form, 'maxDevices'), winbackOn: chk(form, 'winbackOn'), winbackDays: val(form, 'winbackDays'), winbackGap: val(form, 'winbackGap'), winbackMax: val(form, 'winbackMax'), winbackHour: val(form, 'winbackHour'), appEnforce: chk(form, 'appEnforce'), appLink: val(form, 'appLink'), groupMax: val(form, 'groupMax'), moveOn: chk(form, 'moveOn'), paystackOn: chk(form, 'paystackOn'), moveCount: chk(form, 'moveCount'), moveEnds: val(form, 'moveEnds'), moveTitle: val(form, 'moveTitle'), moveText: val(form, 'moveText'), payBank: val(form, 'payBank'), payAccountNumber: val(form, 'payAccountNumber'), payAccountName: val(form, 'payAccountName'), payNote: val(form, 'payNote'), passPrice: val(form, 'passPrice'), passMin: val(form, 'passMin'), passEnds: val(form, 'passEnds'),
         support1Name: val(form, 'support1Name'), support1Wa: val(form, 'support1Wa'), support2Name: val(form, 'support2Name'), support2Wa: val(form, 'support2Wa'),
         links: { whatsapp: val(form, 'whatsapp'), telegram: val(form, 'telegram'), youtube: val(form, 'youtube'), instagram: val(form, 'instagram'), tiktok: val(form, 'tiktok'), facebook: val(form, 'facebook'), x: val(form, 'x'), website: val(form, 'website'), email: val(form, 'email') } };
       A.config = await api('PUT', '/api/admin/config', body); toast('Settings saved. The site is updated.');
