@@ -55,7 +55,7 @@ export function parseTimetable(text, { kind = 'class', year = new Date().getFull
     const lower = (b.code + ' ' + b.title + ' ' + b.venue).toLowerCase();
     let k = /\bexam/.test(lower) ? 'exam' : /\b(test|quiz|ca\b|assessment)/.test(lower) ? 'test' : kind;
     if (k === 'class' && !b.day && b.date) k = 'exam';
-    const title = b.title.slice(0, 50);
+    const title = b.title.slice(0, 70);
     rows.push({ kind: k, day: k === 'class' ? (b.day || 0) : 0, date: k === 'class' ? '' : (b.date || ''), start: b.start, end: b.end, course: b.code, title: b.code ? (b.code + (title ? ' ' + title : '')) : (title || 'Class'), venue: b.venue.slice(0, 40) });
   };
   String(text || '').split(/\r?\n/).slice(0, 400).forEach((raw) => {
@@ -83,7 +83,7 @@ export function parseTimetable(text, { kind = 'class', year = new Date().getFull
     if (k === 'class' && !day && date) k = 'exam';
     const v = line.match(VENUE);
     let rest = line.replace(/\b\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}\b/g, ' ').replace(RANGE, ' ').replace(COURSE, ' ').replace(VENUE, ' ').replace(/\b(mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?\b/ig, ' ').replace(/[|@,;:–—-]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (rest.length > 50) rest = rest.slice(0, 50).trim();
+    if (rest.length > 70) rest = rest.slice(0, 70).trim();
     const code = c ? (c[1] + c[2]).toUpperCase() : '';
     rows.push({ kind: k, day: k === 'class' ? (d || day || 0) : 0, date: k === 'class' ? '' : (dt || date || ''), start: r ? r.start : '', end: r ? r.end : '', course: code, title: code ? (code + (rest ? ' ' + rest : '')) : (rest || 'Class'), venue: v ? v[1].replace(/\s+/g, ' ').trim() : '' });
   });
