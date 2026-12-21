@@ -957,3 +957,23 @@ body.viewing .modal-back, body.viewing .call { z-index: 360; }
 .as-opt { border: 1px solid var(--line); background: var(--surface); color: inherit; border-radius: 99px; padding: 4px 12px; font: inherit; font-weight: 700; cursor: pointer; }
 .as-opt.on { background: var(--brand); color: #fff; border-color: var(--brand); }
 .admin-btn{display:inline-flex;align-items:center;justify-content:center;color:#b87a00;text-decoration:none}
+
+/* v2.5.9 pins and moderators */
+.pinbar { border-bottom: 1px solid var(--line); background: var(--card); }
+.pin-in { display: flex; gap: 10px; align-items: center; width: 100%; padding: 8px 14px; text-align: left; background: none; border: 0; color: var(--text); cursor: pointer; border-left: 3px solid var(--gold, #f5a00a); }
+.pin-in .small { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.pin-list { display: grid; gap: 8px; margin-top: 10px; max-height: 50vh; overflow: auto; }
+.pin-row { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; }
+.mod-tag { font-size: .7rem; font-weight: 700; color: #8a5a00; background: #fff3d6; border-radius: 99px; padding: 2px 8px; margin-left: 6px; }
+
+/* ---- milestone celebrations (v2.6.0) ---- */
+.cele { position: fixed; inset: 0; z-index: 400; display: grid; place-items: center; background: rgba(10, 14, 30, .28); animation: cele-in .2s ease both; overflow: hidden; cursor: pointer; }
+.cele.out { opacity: 0; transition: opacity .25s; }
+.cele-card { position: relative; z-index: 1; background: var(--card, #fff); color: var(--text, #111); border-radius: 20px; padding: 22px 26px; text-align: center; max-width: min(320px, 86vw); box-shadow: 0 18px 50px rgba(0, 0, 0, .3); display: grid; gap: 4px; animation: pop .5s cubic-bezier(.2, 1.4, .4, 1) both; }
+.cele-card b { font-size: 1.1rem; } .cele-card span { font-size: .9rem; opacity: .75; }
+.cele-em { font-size: 2.6rem; line-height: 1.1; }
+.cele i { position: absolute; left: 50%; top: 50%; width: 9px; height: 14px; border-radius: 2px; opacity: 0; animation: cele-burst 1.5s cubic-bezier(.15, .7, .3, 1) both; }
+@keyframes cele-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes cele-burst { 0% { opacity: 1; transform: translate(0, 0) rotate(0); } 70% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--x), calc(var(--y) + 160px)) rotate(var(--r)); } }
+.cele.calm .cele-card, .cele.calm { animation: none; }
+@media (prefers-reduced-motion: reduce) { .cele-card, .cele i { animation: none !important; } }
