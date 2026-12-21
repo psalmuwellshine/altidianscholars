@@ -16,7 +16,7 @@ const { HttpError } = H;
 const qHash = (q) => H.sha(String(q.q)).slice(0, 10); // follows a question even if the quiz is reordered
 
 module.exports = function registerPublic({ route, store, send, userOf, fileTypes, stats }) {
-  const publicUser = (u) => ({ id: u.id, username: u.username, createdAt: u.createdAt || null, facultyId: u.facultyId || '', departmentId: u.departmentId || '', level: u.level || 0, rep: u.rep || null, avatarId: u.avatarId || '', paidUntil: u.paidUntil || '', rulesV: u.rulesV || 0, staff: u.staff && Array.isArray(u.staff.perms) && u.staff.perms.length ? { perms: u.staff.perms, title: u.staff.title || '' } : null });
+  const publicUser = (u) => ({ id: u.id, username: u.username, createdAt: u.createdAt || null, facultyId: u.facultyId || '', departmentId: u.departmentId || '', level: u.level || 0, rep: u.rep || null, avatarId: u.avatarId || '', paidUntil: u.paidUntil || '', rulesV: u.rulesV || 0, mustChange: !!u.mustChange, staff: u.staff && Array.isArray(u.staff.perms) && u.staff.perms.length ? { perms: u.staff.perms, title: u.staff.title || '' } : null });
   const Dev = require('../lib/devices')(store);
   const RULES_VERSION = 1; // raise this when the student rules change, and every student is asked to accept them again
   const AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -274,6 +274,7 @@ module.exports = function registerPublic({ route, store, send, userOf, fileTypes
 
   route('GET', '/api/me', {}, async (req, res) => {
     const user = await userOf(req);
+    if (user && Date.now() - (user.lastSeenAt || 0) > 20 * 60000) { user.lastSeenAt = Date.now(); store.put('users', user).catch(() => {}); }
     send(res, 200, { user: user ? publicUser(user) : null });
   });
 
@@ -321,7 +322,7 @@ module.exports = function registerPublic({ route, store, send, userOf, fileTypes
     if (newPassword) {
       if (newPassword.length < 6) throw new HttpError(400, 'New password must be at least 6 characters.');
       user.password = await H.hashPassword(newPassword);
-      user.sv = (user.sv || 0) + 1; reissue = true; changes.push('password');
+      user.sv = (user.sv || 0) + 1; user.mustChange = false; reissue = true; changes.push('password');
     }
     const phrase = H.normPhrase(H.str(b.newRecoveryPhrase, 100));
     if (phrase) {
@@ -420,7 +421,7 @@ module.exports = function registerPublic({ route, store, send, userOf, fileTypes
     const snap = (r) => D.buildProfile({ user: { id }, rec: r, quizzes, courses: [], board: [], now: Date.now() });
     const before = user ? snap(JSON.parse(JSON.stringify(rec))) : null;
 
-    const prev = rec.best[quizId];
+    const prev = rec.best[quizId]; const prevBest = prev ? { correct: prev.correct, total: prev.total } : null;
     const improved = !prev || correct > prev.correct;
     if (improved) rec.best[quizId] = { correct, total };
     rec.history = D.historyOf(rec).concat([{ q: quizId, c: correct, t: total, at: Date.now() }]).slice(-D.HISTORY_LIMIT);
@@ -437,7 +438,7 @@ module.exports = function registerPublic({ route, store, send, userOf, fileTypes
       ? after.badges.filter((b) => b.earned && !before.badges.find((x) => x.id === b.id).earned).map((b) => b.name)
       : [];
     const recap = user ? { reviewTomorrow: wrong.length, weak: Rv.weak(rec, quizzes, user, 3).filter((w) => w.id !== quizId || wrong.length) } : null;
-    send(res, 200, { correct, total, improved, points: after.points, rank: after.rank.title, newBadges: earned, missed: wrong, recap });
+    send(res, 200, { correct, total, improved, prevBest, rankUp: !!(before && after.rank.title !== before.rank.title), points: after.points, rank: after.rank.title, newBadges: earned, missed: wrong, recap });
   });
 
   // Practising old mistakes: no points, but each one answered correctly leaves the student's mistakes list.

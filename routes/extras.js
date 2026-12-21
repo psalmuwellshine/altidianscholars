@@ -85,7 +85,35 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
     await store.put('settings', { id: 'qotd-push', date: today });
     push.later({ audience: {}, type: 'daily', title: 'Question of the day', body: 'One question, one minute. Keep your streak going.', url: '/' });
   }
-  const tick = () => runScheduled().then(runDaily).catch((e) => console.error('schedule:', e.message));
+  // Come-back reminders: once a day at the chosen hour (Nigeria time).
+  const WB = require('../lib/winback');
+  async function sendWinback(cfg, now) {
+    const plan = await WB.plan(store, cfg, now);
+    if (!plan.length) return { sent: 0, planned: 0 };
+    const { reached } = await push.notifyEach('daily', plan);
+    for (const p of plan) {
+      if (!reached.has(p.uid)) continue;
+      const u = await store.get('users', p.uid); if (!u) continue;
+      u.winback = { at: now, count: (p.count || 0) + 1 }; await store.put('users', u);
+    }
+    return { sent: reached.size, planned: plan.length };
+  }
+  async function runWinback() {
+    const cfg = await D.loadConfig(store); if (cfg.winbackOn === false) return;
+    const hour = new Date(Date.now() + 3600000).getUTCHours(); if (hour < (cfg.winbackHour === undefined ? 17 : cfg.winbackHour)) return;
+    const today = D.lagosDate(); const flag = await store.get('settings', 'winback-run');
+    if (flag && flag.date === today) return;
+    await store.put('settings', { id: 'winback-run', date: today });
+    await sendWinback(cfg, Date.now());
+  }
+  route('GET', '/api/admin/winback/preview', A, async (req, res) => {
+    const cfg = await D.loadConfig(store); const plan = await WB.plan(store, cfg, Date.now(), { preview: true });
+    send(res, 200, { count: plan.length, sample: plan.slice(0, 5).map((p) => ({ name: p.name, idleDays: p.idleDays, title: p.title, body: p.body })) });
+  });
+  route('POST', '/api/admin/winback/run', A, async (req, res) => {
+    const cfg = await D.loadConfig(store); send(res, 200, Object.assign({ ok: true }, await sendWinback(cfg, Date.now())));
+  });
+  const tick = () => runScheduled().then(runDaily).then(runWinback).catch((e) => console.error('schedule:', e.message));
   if (!process.env.NO_REMINDERS) { setTimeout(tick, 10000).unref(); setInterval(tick, 60 * 1000).unref(); }
   route('POST', '/api/admin/schedule/run', A, async (req, res) => { await runScheduled(); await runDaily(); send(res, 200, { ok: true }); });
 
@@ -163,7 +191,7 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
   });
 
   /* ================= study groups ================= */
-  const MAX_GROUPS = 5; const MAX_MEMBERS = 30; const MAX_TODOS = 40;
+  const MAX_GROUPS = 5; const MAX_MEMBERS = 300; const MAX_MODS = 2; const MAX_TODOS = 40;
   const makeCode = async () => {
     const all = new Set((await store.list('groups')).map((g) => g.code)); const A32 = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     for (let n = 0; n < 20; n++) { const c = Array.from(crypto.randomBytes(6), (b) => A32[b % 32]).join(''); if (!all.has(c)) return c; }
@@ -181,7 +209,7 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
     if (url.protocol !== 'https:' || !['chat.whatsapp.com', 't.me'].includes(url.hostname)) throw new HttpError(400, 'Only WhatsApp (chat.whatsapp.com) or Telegram (t.me) group links are allowed.');
     return url.toString();
   };
-  const view = (g, uid) => ({ id: g.id, name: g.name, course: g.course || '', code: g.code, owner: g.ownerId === uid, ownerName: g.ownerName, members: g.members.map((m) => ({ name: m.name, owner: m.uid === g.ownerId, me: m.uid === uid })), meet: g.meet || {}, link: g.link || '', todos: g.todos });
+  const view = (g, uid) => ({ id: g.id, name: g.name, course: g.course || '', code: g.code, owner: g.ownerId === uid, ownerName: g.ownerName, mod: g.ownerId === uid || (g.mods || []).includes(uid), members: g.members.map((m) => ({ name: m.name, owner: m.uid === g.ownerId, mod: (g.mods || []).includes(m.uid), me: m.uid === uid })), meet: g.meet || {}, link: g.link || '', todos: g.todos });
   // A group's chat room (grp-<id>) and its pictures go when the group goes.
   const dropGroupChat = async (id) => {
     await store.del('chat', 'grp-' + id).catch(() => {});
@@ -217,21 +245,32 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
   });
   route('POST', '/api/groups/:id/leave', {}, async (req, res, ctx) => {
     const { u, g } = await getMine(req, ctx.params[0]);
-    g.members = g.members.filter((m) => m.uid !== u.id);
+    g.members = g.members.filter((m) => m.uid !== u.id); g.mods = (g.mods || []).filter((x) => x !== u.id);
     if (!g.members.length) { await store.del('groups', g.id); await dropGroupChat(g.id); }
-    else { if (g.ownerId === u.id) { g.ownerId = g.members[0].uid; g.ownerName = g.members[0].name; } await store.put('groups', g); }
+    else { if (g.ownerId === u.id) { const nx = g.members.find((m) => (g.mods || []).includes(m.uid)) || g.members[0]; g.ownerId = nx.uid; g.ownerName = nx.name; g.mods = (g.mods || []).filter((x) => x !== nx.uid); } await store.put('groups', g); } // a co-moderator takes over first
     send(res, 200, { ok: true });
   });
   route('DELETE', '/api/groups/:id', {}, async (req, res, ctx) => {
     const { u, g } = await getMine(req, ctx.params[0]); if (g.ownerId !== u.id) throw new HttpError(403, 'Only the group owner can delete the group.');
     await store.del('groups', g.id); await dropGroupChat(g.id); send(res, 200, { ok: true });
   });
+  // The owner picks up to two co-moderators. They can pin messages, delete messages and remove members while the owner is away.
+  route('POST', '/api/groups/:id/mod', {}, async (req, res, ctx) => {
+    const { u, g } = await getMine(req, ctx.params[0]); if (g.ownerId !== u.id) throw new HttpError(403, 'Only the group owner can choose co-moderators.');
+    const m = g.members.find((x) => x.name === String(ctx.body.name || '')); if (!m || m.uid === u.id) throw new HttpError(400, 'Pick another member.');
+    g.mods = g.mods || [];
+    if (H.bool(ctx.body.on)) { if (!g.mods.includes(m.uid)) { if (g.mods.length >= MAX_MODS) throw new HttpError(400, 'A group can have ' + MAX_MODS + ' co-moderators. Remove one first.'); g.mods.push(m.uid); } }
+    else g.mods = g.mods.filter((x) => x !== m.uid);
+    await store.put('groups', g); send(res, 200, { ok: true });
+  });
   // The owner can remove a member; the invite code changes so they cannot walk back in.
   route('POST', '/api/groups/:id/remove', {}, async (req, res, ctx) => {
-    const { u, g } = await getMine(req, ctx.params[0]); if (g.ownerId !== u.id) throw new HttpError(403, 'Only the group owner can remove people.');
+    const { u, g } = await getMine(req, ctx.params[0]); const isMod = (g.mods || []).includes(u.id);
+    if (g.ownerId !== u.id && !isMod) throw new HttpError(403, 'Only the group owner and co-moderators can remove people.');
     const name = String(ctx.body.name || ''); const m = g.members.find((x) => x.name === name);
     if (!m || m.uid === u.id) throw new HttpError(400, 'Pick another member to remove.');
-    g.members = g.members.filter((x) => x.uid !== m.uid); g.code = await makeCode(); await store.put('groups', g);
+    if (m.uid === g.ownerId || (isMod && g.ownerId !== u.id && (g.mods || []).includes(m.uid))) throw new HttpError(403, 'A co-moderator cannot remove the owner or another co-moderator.');
+    g.members = g.members.filter((x) => x.uid !== m.uid); g.mods = (g.mods || []).filter((x) => x !== m.uid); g.pins = g.pins || []; g.code = await makeCode(); await store.put('groups', g);
     send(res, 200, { ok: true, code: g.code });
   });
   route('POST', '/api/groups/:id/todos', { limit: ['grouptodo', 120, 60 * 60 * 1000] }, async (req, res, ctx) => {

@@ -206,18 +206,39 @@ module.exports = function registerChat({ route, store, send, userOf, push }) {
     send(res, 200, { ok: true, reactions });
   });
 
+  // A pin is a copy of the first words of a message (or "Photo"), so it still reads fine if the chat scrolls on.
+  const unpinGone = async (groupId, mid) => {
+    const g = await store.get('groups', groupId); if (!g || !(g.pins || []).some((p) => p.mid === mid)) return;
+    g.pins = g.pins.filter((p) => p.mid !== mid); await store.put('groups', g); chat.broadcast('grp-' + g.id, 'pins', { pins: g.pins });
+  };
+  route('POST', '/api/chat/pin', { limit: ['chatpin', 60, 10 * 60 * 1000] }, async (req, res, ctx) => {
+    const { user, room } = await gate(req, ctx.body.room);
+    if (room.kind !== 'group') throw new HttpError(400, 'Messages can be pinned in study groups.');
+    if (!room.mod) throw new HttpError(403, 'Only the group owner and co-moderators can pin messages.');
+    const g = await store.get('groups', room.groupId); if (!g) throw new HttpError(404, 'Group not found.');
+    const mid = String(ctx.body.id || ''); g.pins = g.pins || [];
+    if (bool(ctx.body.on)) {
+      const m = (await chat.read(room.id)).find((x) => x.id === mid); if (!m) throw new HttpError(404, 'That message is gone.');
+      g.pins = g.pins.filter((p) => p.mid !== mid);
+      g.pins.push({ mid, name: C.clientMsg(m, await usersMap()).name || '', text: m.img && !m.text ? 'Photo' : String(m.text || '').replace(/\s+/g, ' ').slice(0, 140), photo: !!m.img, by: user.username, at: Date.now() });
+      if (g.pins.length > 3) g.pins = g.pins.slice(-3); // three pins at most, like WhatsApp: the oldest drops off
+    } else g.pins = g.pins.filter((p) => p.mid !== mid);
+    await store.put('groups', g); chat.broadcast(room.id, 'pins', { pins: g.pins });
+    send(res, 200, { ok: true, pins: g.pins });
+  });
   route('POST', '/api/chat/delete', {}, async (req, res, ctx) => {
     const { user, room } = await gate(req, ctx.body.room);
     const id = String(ctx.body.id || '');
     let imgId = '';
     const removed = await chat.mutate(room.id, (doc) => {
       const m = doc.messages.find((x) => x.id === id);
-      if (!m || m.uid !== user.id) return false;
+      if (!m || (m.uid !== user.id && !(room.kind === 'group' && room.mod))) return false; // the owner and co-moderators of a study group can remove others' messages
       if (m.img) imgId = m.img.id;
       doc.messages = doc.messages.filter((x) => x.id !== id); return true;
     });
     if (!removed) throw new HttpError(404, 'You can only delete your own messages.');
     if (imgId) { await store.delFile(imgId).catch(() => {}); await store.del('chatimg', imgId); }
+    if (room.kind === 'group') await unpinGone(room.groupId, id);
     chat.broadcast(room.id, 'delete', { id });
     send(res, 200, { ok: true });
   });
@@ -267,7 +288,7 @@ module.exports = function registerChat({ route, store, send, userOf, push }) {
     const live = (await store.list('chatimg')).filter((d) => d.room === room.id);
     if (live.length >= IMG_PER_ROOM) throw new HttpError(400, 'This room has reached its picture limit. Pictures are removed after ' + IMG_DAYS + ' days.');
     const caption = chat.cleanText(ctx.body.caption || '').slice(0, 200);
-    chat.checkRate(user.id, caption + '#img');
+    chat.checkRate(user.id, ''); // pictures are held back by the speed limits only, so several in a row are fine
     const id = newId();
     await store.putFile(id, buf);
     await store.put('chatimg', { id, room: room.id, uid: user.id, at: Date.now(), type });

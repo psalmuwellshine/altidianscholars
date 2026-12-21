@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('crypto');
 /* Admin control panel API. Every route here needs the admin cookie. */
 const H = require('../lib/helpers');
 const D = require('../lib/domain');
@@ -73,8 +74,9 @@ module.exports = function registerAdmin({ route, store, send, push, userOf }) {
     if (!u || !u.staff || !u.staff.codeHash) throw new HttpError(403, 'No admin code is set for this account. Ask the main admin.');
     if (H.tooManyFails('staffcode', u.id, 5)) throw new HttpError(429, 'Too many wrong codes. Admin tools are locked for 15 minutes.');
     const code = typeof ctx.body.code === 'string' ? ctx.body.code.trim() : '';
-    if (!code || !(await H.checkPassword(u.staff.codeHash, code)).ok) { H.noteFail('staffcode', u.id, 15 * 60 * 1000); throw new HttpError(401, 'That code is not right.'); }
-    H.clearFails('staffcode', u.id);
+    const say = (label) => store.put('audit', { id: H.newId(), at: Date.now(), uid: u.id, name: u.username, method: 'POST', path: '/api/admin/unlock', label, target: '', detail: '', status: 200 }).catch(() => {});
+    if (!code || !(await H.checkPassword(u.staff.codeHash, code)).ok) { H.noteFail('staffcode', u.id, 15 * 60 * 1000); say('Typed a wrong admin code'); throw new HttpError(401, 'That code is not right.'); }
+    H.clearFails('staffcode', u.id); say('Opened the admin tools');
     send(res, 200, { ok: true }, { 'Set-Cookie': H.makeCookie(req, 'ew_staff', 'staff', u.id, u.staff.codeV || 0, H.ADMIN_SESSION_HOURS * 3600) });
   });
   route('POST', '/api/admin/lock', {}, async (req, res) => send(res, 200, { ok: true }, { 'Set-Cookie': H.clearCookie('ew_staff') }));
@@ -138,15 +140,21 @@ module.exports = function registerAdmin({ route, store, send, push, userOf }) {
     profile.user.hasRecovery = !!user.recovery;
     send(res, 200, profile);
   });
-  route('POST', '/api/admin/users/:id/password', A, async (req, res, ctx) => {
+  // The main admin can type a password or let the app make one. An admin with the 'passwords' permission always gets a made-up
+  // temporary password, shown once; the student must choose their own at the next sign-in. Admin accounts are never reset by an admin.
+  route('POST', '/api/admin/users/:id/password', { admin: 'passwords' }, async (req, res, ctx) => {
     const user = await store.get('users', ctx.params[0]);
     if (!user) throw new HttpError(404, 'Student not found.');
-    const pw = H.str(ctx.body.newPassword, 200);
-    if (pw.length < 6) throw new HttpError(400, 'Password must be at least 6 characters.');
+    if (req.staffUser && (user.staff || user.id === req.staffUser.id)) throw new HttpError(403, 'Only the main admin can reset an admin password.');
+    let pw = req.staffUser ? '' : H.str(ctx.body.newPassword, 200);
+    if (pw && pw.length < 6) throw new HttpError(400, 'Password must be at least 6 characters.');
+    const made = !pw; if (made) pw = Array.from(crypto.randomBytes(8), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
     user.password = await H.hashPassword(pw);
+    user.mustChange = made; // a made-up password is only for the first sign-in
     user.sv = (user.sv || 0) + 1; // signs them out everywhere
+    user.devices = [];
     await store.put('users', user);
-    send(res, 200, { ok: true });
+    send(res, 200, made ? { ok: true, temp: pw } : { ok: true });
   });
   route('POST', '/api/admin/users/:id/disable', { admin: 'students' }, async (req, res, ctx) => {
     const user = await store.get('users', ctx.params[0]);
@@ -651,7 +659,7 @@ module.exports = function registerAdmin({ route, store, send, push, userOf }) {
   });
 
   /* ---------- staff: students with limited admin powers ---------- */
-  const PERMS = { analytics: 'Overview, analytics and sign-up progress (no money figures)', students: 'See students and switch accounts off or on (no passwords, deletions or paid access)', content: 'Notes, quizzes and campus documents (cannot set prices)', academics: 'Faculties, departments and courses', notices: 'Notice banner, events, timetables and scheduled posts', uploads: 'Review notes students send in', moderation: 'Chat moderation, reports and leaderboard clean-up', push: 'Send push notifications to students' };
+  const PERMS = { analytics: 'Overview, analytics and sign-up progress (no money figures)', students: 'See students and switch accounts off or on (no deletions or paid access)', passwords: "Reset a student's password (gives a one-time temporary password; give this one carefully)", content: 'Notes, quizzes and campus documents (cannot set prices)', academics: 'Faculties, departments and courses', notices: 'Notice banner, events, timetables and scheduled posts', uploads: 'Review notes students send in', moderation: 'Chat moderation, reports and leaderboard clean-up', push: 'Send push notifications to students' };
   route('GET', '/api/admin/staff', A, async (req, res) => {
     const users = await store.list('users');
     send(res, 200, { perms: PERMS, staff: users.filter((u) => u.staff && Array.isArray(u.staff.perms)).map((u) => ({ id: u.id, username: u.username, perms: u.staff.perms, title: u.staff.title || '', hasCode: !!u.staff.codeHash, since: u.staff.at || 0, deptId: u.departmentId || '', level: u.level || 0 })) });
@@ -675,10 +683,17 @@ module.exports = function registerAdmin({ route, store, send, push, userOf }) {
     if (user && user.staff) { delete user.staff; await store.put('users', user); }
     send(res, 200, { ok: true });
   });
-  route('GET', '/api/admin/audit', A, async (req, res) => {
-    const list = (await store.list('audit')).sort((a, b) => b.at - a.at);
-    for (const old of list.slice(1000)) await store.del('audit', old.id); // keep the newest 1000
-    send(res, 200, list.slice(0, 300));
+  // Admin activity: filter by admin (?uid=), from/to day (?from=YYYY-MM-DD&to=), words (?q=), and page with ?skip=.
+  route('GET', '/api/admin/audit', A, async (req, res, ctx) => {
+    const all = (await store.list('audit')).sort((a, b) => b.at - a.at);
+    for (const old of all.slice(5000)) await store.del('audit', old.id); // keep the newest 5000
+    const q = ctx.query, uid = q.get('uid') || '', qq = (q.get('q') || '').toLowerCase().trim();
+    const day = (v, end) => { const t = Date.parse(v + 'T00:00:00+01:00'); return Number.isFinite(t) ? t + (end ? 86400000 : 0) : 0; }; // days are Lagos days
+    const from = q.get('from') ? day(q.get('from')) : 0, to = q.get('to') ? day(q.get('to'), true) : 0;
+    const rows = all.slice(0, 5000).filter((a) => (!uid || a.uid === uid) && (!from || a.at >= from) && (!to || a.at < to) && (!qq || [a.name, a.label, a.target, a.detail, a.path].join(' ').toLowerCase().includes(qq)));
+    const skip = Math.max(0, parseInt(q.get('skip'), 10) || 0);
+    const admins = []; const seen = new Set(); for (const a of all) if (!seen.has(a.uid)) { seen.add(a.uid); admins.push({ uid: a.uid, name: a.name }); }
+    send(res, 200, { total: rows.length, rows: rows.slice(skip, skip + 100), admins });
   });
 
   /* ---------- site settings ---------- */
@@ -705,7 +720,13 @@ module.exports = function registerAdmin({ route, store, send, push, userOf }) {
       payAccountNumber: (() => { const n = String(b.payAccountNumber || '').replace(/\s+/g, ''); if (n && !/^\d{10}$/.test(n)) throw new HttpError(400, 'The account number must be 10 digits.'); return n; })(),
       paystackOn: bool(b.paystackOn),
       maxDevices: (() => { if (b.maxDevices === undefined || b.maxDevices === '') return cur.maxDevices; const n = Number(b.maxDevices); if (!Number.isInteger(n) || n < 0 || n > 5) throw new HttpError(400, 'Devices per student must be a whole number from 0 to 5 (0 means no limit).'); return n; })(),
-      groupMax: (() => { if (b.groupMax === undefined || b.groupMax === '') return cur.groupMax; const n = Number(b.groupMax); if (!Number.isInteger(n) || n < 2 || n > 200) throw new HttpError(400, 'Study room size must be a whole number from 2 to 200.'); return n; })(),
+      groupMax: (() => { if (b.groupMax === undefined || b.groupMax === '') return cur.groupMax; const n = Number(b.groupMax); if (!Number.isInteger(n) || n < 2 || n > 500) throw new HttpError(400, 'Study group size must be a whole number from 2 to 500.'); return n; })(),
+      groupMaxV: 2,
+      winbackOn: b.winbackOn === undefined ? cur.winbackOn !== false : bool(b.winbackOn),
+      winbackDays: (() => { if (b.winbackDays === undefined || b.winbackDays === '') return cur.winbackDays || 4; const n = Number(b.winbackDays); if (!Number.isInteger(n) || n < 2 || n > 30) throw new HttpError(400, 'Days away must be from 2 to 30.'); return n; })(),
+      winbackGap: (() => { if (b.winbackGap === undefined || b.winbackGap === '') return cur.winbackGap || 7; const n = Number(b.winbackGap); if (!Number.isInteger(n) || n < 2 || n > 60) throw new HttpError(400, 'Days between reminders must be from 2 to 60.'); return n; })(),
+      winbackMax: (() => { if (b.winbackMax === undefined || b.winbackMax === '') return cur.winbackMax || 3; const n = Number(b.winbackMax); if (!Number.isInteger(n) || n < 1 || n > 10) throw new HttpError(400, 'Reminders in a row must be from 1 to 10.'); return n; })(),
+      winbackHour: (() => { if (b.winbackHour === undefined || b.winbackHour === '') return cur.winbackHour === undefined ? 17 : cur.winbackHour; const n = Number(b.winbackHour); if (!Number.isInteger(n) || n < 6 || n > 21) throw new HttpError(400, 'Send hour must be from 6 to 21.'); return n; })(),
       appEnforce: bool(b.appEnforce),
       appLink: (() => { const v = clean(b.appLink, 300); if (v && !isHttp(v)) throw new HttpError(400, 'The app link must start with http:// or https://.'); return v; })(),
       passPrice: wholeNaira(b.passPrice, 'semester pass price', true),
