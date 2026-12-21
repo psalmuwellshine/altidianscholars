@@ -19,16 +19,22 @@ const toBase64 = (blob) => new Promise((res, rej) => { const r = new FileReader(
 export const actions = {
   'chat-pic'() { document.getElementById('chat-pic-in')?.click(); },
   async 'chat-pic-pick'(el) {
-    const file = el.files && el.files[0]; el.value = ''; const cur = getCur(); if (!file || !cur) return;
-    if (!/^image\//.test(file.type)) return toast('Please choose a picture.', 'bad');
-    const btn = document.querySelector('.pic-btn'); if (btn) btn.disabled = true; toast('Sending picture…');
-    try {
-      const blob = await shrink(file); const data = await toBase64(blob);
-      const caption = (document.getElementById('chat-in') || {}).value || '';
-      const r = await api('POST', '/api/chat/image', { room: cur.id, type: 'image/jpeg', data, caption: caption.trim() });
-      const ta = document.getElementById('chat-in'); if (ta) { ta.value = ''; ta.style.height = '46px'; }
-      pushMsg(r.message);
-    } catch (e) { toast(e.message, 'bad'); }
+    const files = Array.from(el.files || []).slice(0, 5); const many = (el.files || []).length > 5; el.value = ''; const cur = getCur(); if (!files.length || !cur) return;
+    if (files.some((f) => !/^image\//.test(f.type))) return toast('Please choose pictures only.', 'bad');
+    if (many) toast('Up to 5 pictures at a time. Sending the first 5.');
+    const btn = document.querySelector('.pic-btn'); if (btn) btn.disabled = true;
+    const caption = ((document.getElementById('chat-in') || {}).value || '').trim(); let sent = 0;
+    for (const [i, file] of files.entries()) {
+      try {
+        toast(files.length > 1 ? 'Sending picture ' + (i + 1) + ' of ' + files.length + '…' : 'Sending picture…');
+        const data = await toBase64(await shrink(file));
+        const r = await api('POST', '/api/chat/image', { room: cur.id, type: 'image/jpeg', data, caption: i === 0 ? caption : '' });
+        if (i === 0) { const ta = document.getElementById('chat-in'); if (ta) { ta.value = ''; ta.style.height = '46px'; } }
+        pushMsg(r.message); sent++;
+        if (i < files.length - 1) await new Promise((ok) => setTimeout(ok, 1300)); // the chat allows one message a second
+      } catch (e) { toast((files.length > 1 ? 'Picture ' + (i + 1) + ': ' : '') + e.message, 'bad'); }
+    }
+    if (sent > 1) toast(sent + ' pictures sent.');
     if (btn) btn.disabled = false;
   },
 };

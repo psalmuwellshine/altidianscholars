@@ -1,5 +1,6 @@
 /* Student rules, "open in the app" prompt, the list of signed-in devices, and the link to admin tools for staff. */
 import { html, icon, api, toast, dialog, ago, confirmBox } from '../core/ui.js';
+import { celebrationsOn, setCelebrations } from '../core/celebrate.js';
 
 export const RULES_V = 1; // keep in step with RULES_VERSION on the server
 
@@ -30,6 +31,11 @@ export const rules = {
 };
 
 export const actions = {
+  async 'force-pw-save'(form, ev, { load }) {
+    const f = new FormData(form); const bad = form.parentElement.querySelector('.msg'); if (bad) bad.hidden = true;
+    try { await api('POST', '/api/user/update', { currentPassword: String(f.get('cur')), newPassword: String(f.get('pw')) }); const back = form.closest('.modal-back') || form.closest('dialog'); if (back) back.remove(); toast('Your new password is saved.'); await load(); }
+    catch (e) { if (bad) { bad.textContent = e.message; bad.hidden = false; } else toast(e.message, 'bad'); }
+  },
   async 'rules-accept'(el, ev, { load, go }) {
     el.disabled = true;
     try { await api('POST', '/api/user/accept-rules', {}); await load(); toast('Thank you. Welcome to Altidian.'); go('/'); } catch (e) { el.disabled = false; toast(e.message, 'bad'); }
@@ -41,6 +47,7 @@ export const actions = {
       <p class="small muted" style="margin-bottom:14px">The app is for Android phones. If you use an iPhone, contact support and we will help you.</p>
       <div class="row end gap-s wrap-r">${link ? html`<a class="btn primary" href="${link}" target="_blank" rel="noopener noreferrer">${icon('download', 16)} Get the app</a>` : html`<span class="small muted">The app link is not ready yet. Please check back soon.</span>`}<button class="btn ghost" data-close type="button">Close</button></div></div>`);
   },
+  'cele-toggle'(el) { const on = !celebrationsOn(); setCelebrations(on); const s = el.querySelector('#cele-state'); if (s) s.textContent = on ? 'On: a short cheer for new bests and finished notes' : 'Off'; toast(on ? 'Celebrations on.' : 'Celebrations off.'); },
   async 'devices-open'() {
     let d;
     try { d = await api('GET', '/api/user/devices'); } catch (e) { toast(e.message, 'bad'); return; }
@@ -61,6 +68,7 @@ export function extras(user) {
   const staff = user && user.staff;
   return html`<section class="sec"><div class="card flat guard-card">
     <a class="g-row" href="#/rules"><span class="ico-box">${icon('shield', 20)}</span><span class="grow"><b>Student rules</b><br><span class="tiny muted">What is allowed, and what happens to leaked notes</span></span>${icon('arrow', 18)}</a>
+    <button class="g-row" data-action="cele-toggle" type="button"><span class="ico-box">${icon('star', 20)}</span><span class="grow"><b>Celebrations</b><br><span class="tiny muted" id="cele-state">${celebrationsOn() ? 'On: a short cheer for new bests and finished notes' : 'Off'}</span></span></button>
     <button class="g-row" data-action="devices-open" type="button"><span class="ico-box">${icon('phone', 20)}</span><span class="grow"><b>My devices</b><br><span class="tiny muted">See where you are signed in</span></span>${icon('arrow', 18)}</button>
     ${staff ? html`<a class="g-row" href="/admin"><span class="ico-box brand">${icon('shield', 20)}</span><span class="grow"><b>Admin tools</b>${staff.title ? html` <span class="chip gold-tag">${staff.title}</span>` : ''}<br><span class="tiny muted">The parts of the admin panel you have been given</span></span>${icon('arrow', 18)}</a>` : ''}
   </div></section>`;
@@ -74,4 +82,15 @@ export function tellAdmin(user) {
   setTimeout(() => { try { localStorage.setItem(key, '1'); } catch (e) { /* ignore */ } dialog(html`<div class="sheet"><h3>You are now an Altidian admin</h3>
     <p class="small muted" style="margin:6px 0 14px">${st.title ? 'Title: ' + st.title + '. ' : ''}You can still use the app like any student. To do your admin work, tap the shield at the top of the screen, or open Admin tools on your profile. Everything you do there is logged.</p>
     <div class="row end gap-s wrap-r"><button class="btn ghost" data-close type="button">Later</button><a class="btn primary" href="/admin">Open Admin tools</a></div></div>`); }, 900);
+}
+
+// After an admin resets a password, the temporary one only works to get in: the student must pick their own straight away.
+export function forceNewPassword(user) {
+  if (!user || !user.mustChange || document.getElementById('force-pw')) return;
+  setTimeout(() => { if (document.getElementById('force-pw')) return; dialog(html`<div class="sheet" id="force-pw"><h3>Choose a new password</h3>
+    <p class="small muted" style="margin:6px 0 12px">An admin gave you a temporary password. Pick your own now. Only you should know it.</p>
+    <div class="msg alert bad" hidden role="alert"></div>
+    <form data-submit="force-pw-save" novalidate><label class="field"><span>Temporary password</span><input type="password" name="cur" autocomplete="current-password" required></label>
+    <label class="field"><span>New password (6+ characters)</span><input type="password" name="pw" autocomplete="new-password" minlength="6" required></label>
+    <button class="btn primary block" type="submit">Save my new password</button></form></div>`); }, 500);
 }

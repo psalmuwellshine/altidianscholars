@@ -1,4 +1,5 @@
 // Student extras: bookmarks, question of the day, weak topics, study groups, receipts and department transfers.
+import { celebrate, STREAK_MILESTONES } from '../core/celebrate.js';
 import { html, raw, icon, api, toast, dialog, confirmBox, ago, fmtDate, pct, plural, siteOrigin } from '../core/ui.js';
 import { resourceCard, emptyState, scopeOptions, currentScope } from './shared.js';
 import { canSave, isSaved } from '../core/offline.js';
@@ -100,7 +101,9 @@ export const group = {
       <section class="card" style="margin-bottom:16px"><h3 style="margin-bottom:10px">To-do list</h3>
         <form class="row gap-s" data-submit="grp-todo" data-id="${g.id}" novalidate><label class="sr" for="todo-in">New task</label><input id="todo-in" name="text" maxlength="120" placeholder="e.g. Read chapter 4 of Harper" style="flex:1;min-width:0"><button class="btn primary small" type="submit">${icon('plus', 15)} Add</button></form>
         ${g.todos.length ? html`<ul class="todo">${g.todos.map((t) => html`<li class="${t.done ? 'done' : ''}"><button class="todo-chk" data-action="grp-toggle" data-id="${g.id}" data-tid="${t.id}" type="button" aria-label="Mark done">${t.done ? icon('check', 16) : ''}</button><span class="grow">${t.text}<br><span class="tiny muted">${t.by}</span></span><button class="icon-btn small-ic" data-action="grp-todo-del" data-id="${g.id}" data-tid="${t.id}" type="button" aria-label="Remove">${icon('x', 14)}</button></li>`)}</ul>` : html`<p class="muted small" style="margin-top:10px">No tasks yet.</p>`}</section>
-      <section class="card flat"><h3 style="margin-bottom:8px">Members</h3>${g.owner ? html`<ul class="dev-list">${g.members.map((m) => html`<li><span>${m.name}${m.owner ? ' (owner)' : ''}</span>${m.owner ? '' : html`<button class="btn ghost small" data-action="grp-remove" data-id="${g.id}" data-name="${m.name}" type="button">Remove</button>`}</li>`)}</ul>` : html`<p>${g.members.map((m) => m.name + (m.owner ? ' (owner)' : '')).join(', ')}</p>`}
+      <section class="card flat"><h3 style="margin-bottom:8px">Members <span class="muted small">(${g.members.length})</span></h3>
+        ${g.owner ? html`<p class="tiny muted" style="margin-bottom:8px">You can choose up to 2 co-moderators. They can pin and delete messages and remove members while you are away.</p>` : ''}
+        <ul class="dev-list members-list" style="max-height:340px;overflow:auto">${g.members.map((m) => html`<li><span>${m.name}${m.owner ? html`<span class="mod-tag">Owner</span>` : m.mod ? html`<span class="mod-tag">Co-moderator</span>` : ''}</span><span class="row gap-s">${g.owner && !m.owner ? html`<button class="btn ghost small" data-action="grp-mod" data-id="${g.id}" data-name="${m.name}" data-on="${m.mod ? 0 : 1}" type="button">${m.mod ? 'Remove as co-mod' : 'Make co-mod'}</button>` : ''}${g.mod && !m.owner && !(m.mod && !g.owner) && !m.me ? html`<button class="btn ghost small" data-action="grp-remove" data-id="${g.id}" data-name="${m.name}" type="button">Remove</button>` : ''}</span></li>`)}</ul>
         <p style="margin-top:12px" class="row gap-s wrap-r"><button class="btn ghost small" data-action="grp-leave" data-id="${g.id}" type="button">Leave group</button>${g.owner ? html`<button class="btn ghost small" data-action="grp-delete" data-id="${g.id}" type="button">Delete group</button>` : ''}</p></section>`;
   },
 };
@@ -199,7 +202,7 @@ export const actions = {
   async 'mark-note'(el) { const { t, id, i } = el.dataset; try { await api('POST', '/api/marks', { t, id, i: i === '' ? undefined : Number(i), note: el.value }); toast('Note saved.'); await prime(true); } catch (e) { toast(e.message, 'bad'); } },
   async 'qotd-pick'(el) {
     const btns = document.querySelectorAll('#qotd .opt'); btns.forEach((b) => { b.disabled = true; });
-    try { await api('POST', '/api/qotd', { pick: Number(el.dataset.i) }); await hydrateQotd(); } catch (e) { btns.forEach((b) => { b.disabled = false; }); toast(e.message, 'bad'); }
+    try { const r = await api('POST', '/api/qotd', { pick: Number(el.dataset.i) }); await hydrateQotd(); if (r && r.correct && STREAK_MILESTONES.includes(r.streak)) celebrate({ kind: 'streak', title: r.streak + '-day streak!', text: 'You have answered the question of the day ' + r.streak + ' days running.' }); } catch (e) { btns.forEach((b) => { b.disabled = false; }); toast(e.message, 'bad'); }
   },
   'grp-new'() {
     const { box, close } = dialog(html`<h3>Start a study group</h3><form data-submit="grp-create" novalidate><div class="msg alert bad" hidden role="alert"></div>
@@ -227,7 +230,8 @@ export const actions = {
   async 'grp-todo'(form, ev, { renderView }) { await withMsg(form, async () => { const text = new FormData(form).get('text'); if (!String(text).trim()) throw new Error('Write the task first.'); await api('POST', '/api/groups/' + form.dataset.id + '/todos', { text }); renderView(); }); },
   async 'grp-toggle'(el, ev, { renderView }) { try { await api('POST', `/api/groups/${el.dataset.id}/todos/${el.dataset.tid}/toggle`); renderView(); } catch (e) { toast(e.message, 'bad'); } },
   async 'grp-todo-del'(el, ev, { renderView }) { try { await api('DELETE', `/api/groups/${el.dataset.id}/todos/${el.dataset.tid}`); renderView(); } catch (e) { toast(e.message, 'bad'); } },
-  async 'grp-remove'(el, ev, { go }) { if (!(await confirmBox({ title: 'Remove ' + el.dataset.name + '?', text: 'They leave the group and the invite code changes, so they cannot rejoin with the old one.', yes: 'Remove' }))) return; try { await api('POST', `/api/groups/${el.dataset.id}/remove`, { name: el.dataset.name }); toast('Removed. The invite code is new.'); go('/group/' + el.dataset.id); } catch (e) { toast(e.message, 'bad'); } },
+  async 'grp-mod'(el, ev, { renderView }) { try { await api('POST', `/api/groups/${el.dataset.id}/mod`, { name: el.dataset.name, on: el.dataset.on === '1' }); toast(el.dataset.on === '1' ? el.dataset.name + ' is now a co-moderator.' : 'Removed as co-moderator.'); renderView(); } catch (e) { toast(e.message, 'bad'); } },
+  async 'grp-remove'(el, ev, { renderView }) { if (!(await confirmBox({ title: 'Remove ' + el.dataset.name + '?', text: 'They leave the group and the invite code changes, so they cannot rejoin with the old one.', yes: 'Remove' }))) return; try { await api('POST', `/api/groups/${el.dataset.id}/remove`, { name: el.dataset.name }); toast('Removed. The invite code is new.'); renderView(); } catch (e) { toast(e.message, 'bad'); } },
   async 'grp-leave'(el, ev, { go }) { if (!(await confirmBox({ title: 'Leave this group?', text: 'You can rejoin later with the code.', yes: 'Leave' }))) return; try { await api('POST', `/api/groups/${el.dataset.id}/leave`); go('/groups'); } catch (e) { toast(e.message, 'bad'); } },
   async 'grp-delete'(el, ev, { go }) { if (!(await confirmBox({ title: 'Delete this group?', text: 'It is removed for every member.', yes: 'Delete', danger: true }))) return; try { await api('DELETE', '/api/groups/' + el.dataset.id); go('/groups'); } catch (e) { toast(e.message, 'bad'); } },
   async 'pay-confirm'(el, ev, { load, renderView }) {

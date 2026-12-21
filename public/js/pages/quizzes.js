@@ -1,3 +1,4 @@
+import { celebrate } from '../core/celebrate.js';
 import { html, mount, icon, api, toast, pct, esc, dialog, siteOrigin, ago } from '../core/ui.js';
 import { reportButton } from './report.js';
 import { discussButton } from './discuss.js';
@@ -244,6 +245,14 @@ function autoStep() {
 }
 const draw = () => { if (run && run.result) clearRun(run.quiz.id, run.mode); else saveRun(); mount(document.getElementById('runner'), run.result ? resultScreen() : screen()); beginClock(); };
 
+// Celebrate real wins only: a better score than before, a perfect score, or a new rank. Never for a first low score.
+function cheer(mode, r, quiz) {
+  if (mode === 'practice' || !r || r.guest || r.offlineSaved) return;
+  const full = r.total > 0 && r.correct === r.total;
+  if (r.rankUp) { celebrate({ kind: 'rank', title: 'New rank: ' + r.rank, text: 'Your points moved you up. Keep going.' }); return; }
+  if (r.improved && r.prevBest) { celebrate({ kind: 'best', title: 'New personal best!', text: r.correct + '/' + r.total + ' on ' + quiz.title + ' (was ' + r.prevBest.correct + ')' }); return; }
+  if (full) celebrate({ kind: 'best', title: 'Perfect score!', text: r.total + '/' + r.total + ' on ' + quiz.title });
+}
 let ctxRef = null;
 async function submit() {
   if (!run || run.result || run.sending) return;
@@ -257,7 +266,7 @@ async function submit() {
       const r = await api('POST', '/api/scores', { quizId: run.quiz.id, answers: run.answers, deviceId: S.device });
       r.guest = !user(); run.result = r;
     }
-    run.sending = false; draw(); window.scrollTo(0, 0); load().catch(() => {});
+    run.sending = false; draw(); window.scrollTo(0, 0); load().catch(() => {}); cheer(run.mode, run.result, run.quiz);
   } catch (e) {
     // No internet: mark it here, keep the answers, and send them when the student is back online and logged in.
     const u = user();

@@ -4,6 +4,7 @@
    screenshots or screen recording, so every paid page also carries a faint mark with the student's name and code
    (drawn into the page picture), which makes a leaked page traceable. */
 import { html, icon, toast, esc } from '../core/ui.js';
+import { celebrate } from '../core/celebrate.js';
 import { embedOf } from '../core/video.js';
 import { wmLabel, stamp } from '../core/watermark.js';
 import { list as savedList } from '../core/offline.js';
@@ -34,9 +35,9 @@ export const fileBtn = (m, label = 'Open file', size = 16) => canView(m)
 
 function teardown() {
   if (!current) return;
-  const { root, task, onKey, io } = current; current = null;
+  const { root, task, onKey, io, io2 } = current; current = null;
   stopSpeech();
-  if (io) io.disconnect();
+  if (io) io.disconnect(); if (io2) io2.disconnect();
   if (task) task.destroy().catch(() => {});
   document.removeEventListener('keydown', onKey);
   root.remove();
@@ -133,6 +134,20 @@ async function showPdf(buf, body, m, S) {
   const release = (slot) => { const c = slot.querySelector('canvas'); if (!c) return; c.width = 0; c.height = 0; c.remove(); delete slot.dataset.done; };
   const io = new IntersectionObserver((entries) => entries.forEach((e) => { if (e.isIntersecting) draw(e.target).catch(() => { e.target.textContent = 'This page could not be shown.'; }); else if (e.target.dataset.done) release(e.target); }), { root: body, rootMargin: '1400px 0px' });
   current.io = io; slots.forEach((s) => io.observe(s));
+  // Reached the last page after really reading (not jumping): one small celebration per document per day.
+  if (pdf.numPages >= 3 && m && m.id) {
+    const opened = Date.now(); let timer = 0; const dayKey = 'alt-done-' + m.id + '-' + new Date().toISOString().slice(0, 10);
+    const seen = () => { try { return localStorage.getItem(dayKey) === '1'; } catch (e) { return false; } };
+    const last = new IntersectionObserver((es) => es.forEach((e) => {
+      clearTimeout(timer);
+      if (e.isIntersecting && !seen() && current) timer = setTimeout(() => {
+        if (Date.now() - opened < 15000 * Math.min(4, Math.ceil(pdf.numPages / 5)) || !current) return; // too fast to have read it
+        try { localStorage.setItem(dayKey, '1'); } catch (er) { /* fine */ }
+        celebrate({ kind: 'done', title: 'Finished!', text: 'You read all of ' + m.title + '.' });
+      }, 2500);
+    }), { threshold: 0.6 });
+    last.observe(slots[slots.length - 1]); current.io2 = last;
+  }
   addListen(pdf, body);
   if (m && m.fileId && S && current) addAsk({ root: current.root, body, pdf, m, S, close: closeViewer });
 }

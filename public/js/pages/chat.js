@@ -3,7 +3,7 @@ import { html, raw, esc, icon, api, toast, avatar, ago, confirmBox, debounce, di
 import { emptyState, hasPlace } from './shared.js';
 import { questionCard } from './discuss.js';
 
-let es = null; let poll = null; let listTimer = null; let cur = null; // cur = the open conversation
+let pinDlg = null; let es = null; let poll = null; let listTimer = null; let cur = null; // cur = the open conversation
 let rooms = []; let me = ''; let dms = []; let dmEnabled = true; let dmOff = false;
 const byId = new Map(); // messages on screen, by id
 const EMOJIS = ['\u{1F44D}', '\u2764\uFE0F', '\u{1F602}', '\u{1F62E}', '\u{1F622}', '\u{1F64F}'];
@@ -156,7 +156,7 @@ function mainHtml(d) {
   const r = d.room; const dm = r.kind === 'dm';
   const grp = r.kind === 'group'; const asAdmin = d.staff && (d.adminOnly || asAdminOn());
   const composer = d.canPost
-    ? html`<div class="replybar" id="replybar" hidden></div>${d.staff ? html`<div class="as-bar tiny"><span>${d.adminOnly ? 'This room is for admins. You post as an admin.' : 'Posting as'}</span>${d.adminOnly ? '' : html`<button type="button" class="as-opt ${asAdmin ? '' : 'on'}" data-action="chat-as" data-v="0">Student</button><button type="button" class="as-opt ${asAdmin ? 'on' : ''}" data-action="chat-as" data-v="1">Admin</button>`}</div>` : ''}<form class="composer" data-submit="chat-send" novalidate>${grp ? html`<button type="button" class="icon-btn pic-btn" data-action="chat-pic" aria-label="Send a picture">${icon('image', 20)}</button><input type="file" id="chat-pic-in" accept="image/*" hidden data-change="chat-pic-pick">` : ''}<label class="sr" for="chat-in">Message</label><textarea id="chat-in" rows="1" maxlength="600" placeholder="Message ${r.name}" enterkeyhint="send" autocomplete="off"></textarea><button class="btn primary icon-send" type="submit" aria-label="Send">${icon('send', 20)}</button></form>`
+    ? html`<div class="replybar" id="replybar" hidden></div>${d.staff ? html`<div class="as-bar tiny"><span>${d.adminOnly ? 'This room is for admins. You post as an admin.' : 'Posting as'}</span>${d.adminOnly ? '' : html`<button type="button" class="as-opt ${asAdmin ? '' : 'on'}" data-action="chat-as" data-v="0">Student</button><button type="button" class="as-opt ${asAdmin ? 'on' : ''}" data-action="chat-as" data-v="1">Admin</button>`}</div>` : ''}<form class="composer" data-submit="chat-send" novalidate>${grp ? html`<button type="button" class="icon-btn pic-btn" data-action="chat-pic" aria-label="Send a picture">${icon('image', 20)}</button><input type="file" id="chat-pic-in" accept="image/*" hidden data-change="chat-pic-pick" multiple>` : ''}<label class="sr" for="chat-in">Message</label><textarea id="chat-in" rows="1" maxlength="600" placeholder="Message ${r.name}" enterkeyhint="send" autocomplete="off"></textarea><button class="btn primary icon-send" type="submit" aria-label="Send">${icon('send', 20)}</button></form>`
     : html`<div class="composer off">${d.muted ? 'An admin has muted you, so you can read but not post.' : (d.blockedMsg || 'Only admins can post in this room.')}</div>`;
   const head = dm
     ? html`<div class="chat-head room"><a class="icon-btn back" href="#/chat" aria-label="Back to chats">${icon('back', 20)}</a>${avatar(r.other.name, r.other.avatar, 'sm')}
@@ -164,11 +164,14 @@ function mainHtml(d) {
       <button type="button" class="btn ghost small" data-action="dm-block" data-uid="${r.other.id}" data-state="${d.iBlocked ? 1 : 0}">${d.iBlocked ? 'Unblock' : 'Block'}</button></div>`
     : html`<div class="chat-head room"><a class="icon-btn back" href="#/chat" aria-label="Back to rooms">${icon('back', 20)}</a>
       <div class="grow"><h3>${r.name}</h3><p class="tiny muted"><span id="online">${d.online}</span> online${r.desc ? ' · ' + r.desc : ''}</p></div>${grp ? html`<a class="btn ghost small" href="#/group/${r.groupId}">Group</a>` : ''}</div>`;
-  return html`${head}
+  return html`${head}${grp ? html`<div class="pinbar" id="pinbar" ${(r.pins || []).length ? '' : 'hidden'}>${pinInner(r.pins || [])}</div>` : ''}
     <div class="msgs" id="msgs" aria-live="polite">${d.messages.length ? '' : html`<div class="empty-chat">${icon('chat', 34)}<p>${dm ? html`No messages yet.<br>Say hello to ${r.name}.` : html`No messages yet.<br>Be the first to say hello.`}</p></div>`}</div>
     <div class="conn" id="conn" hidden>Reconnecting…</div>
     ${composer}`;
 }
+// The newest pin shows in a bar under the room name. Tapping it lists every pin (up to 3).
+const pinInner = (pins) => (pins.length ? html`<button type="button" class="pin-in" data-action="chat-pins" aria-label="Pinned messages">${icon('pin', 15)}<span class="grow"><b class="tiny">Pinned${pins.length > 1 ? ' (' + pins.length + ')' : ''}</b><br><span class="small">${pins[pins.length - 1].name ? pins[pins.length - 1].name + ': ' : ''}${pins[pins.length - 1].text}</span></span></button>` : '');
+const setPins = (pins) => { if (cur && cur.data && cur.data.room) cur.data.room.pins = pins; const b = document.getElementById('pinbar'); if (b) { b.hidden = !pins.length; b.innerHTML = pinInner(pins).s; } };
 function fill(messages) {
   const b = box(); let prev = null; let h = '';
   messages.forEach((m) => { byId.set(m.id, m); h += msgHtml(m, prev).s; prev = m; });
@@ -187,6 +190,7 @@ function openStream(id) {
   es.addEventListener('message', (e) => { try { append(JSON.parse(e.data)); } catch (x) { /* ignore */ } });
   es.addEventListener('delete', (e) => { const { id: mid } = JSON.parse(e.data); byId.delete(mid); box()?.querySelector(`.m[data-id="${mid}"]`)?.remove(); });
   es.addEventListener('reaction', (e) => { try { const d = JSON.parse(e.data); setReactions(d.id, d.reactions); } catch (x) { /* ignore */ } });
+  es.addEventListener('pins', (e) => { try { setPins(JSON.parse(e.data).pins || []); } catch (x) { /* ignore */ } });
   es.addEventListener('clear', () => { if (box()) box().innerHTML = ''; });
   es.addEventListener('presence', (e) => setOnline(JSON.parse(e.data).online));
   es.onopen = () => { const c = document.getElementById('conn'); if (c) c.hidden = true; catchUp(); };
@@ -253,13 +257,16 @@ export const actions = {
     const m = byId.get(el.dataset.id); if (!m) return;
     closeMenu();
     const mine = m.uid === me; const canPost = cur.data.canPost;
+    const canMod = !!(cur.data.room && cur.data.room.kind === 'group' && cur.data.room.mod); const pinned = ((cur.data.room && cur.data.room.pins) || []).some((p) => p.mid === m.id);
     const mineRx = Object.keys(m.reactions || {}).find((k) => m.reactions[k].includes(me));
     const wrap = document.createElement('div'); wrap.id = 'cmenu'; wrap.className = 'cmenu-back'; wrap.dataset.action = 'chat-menu-close';
     wrap.innerHTML = html`<div class="cmenu" role="dialog" aria-label="Message options">
       ${canPost ? html`<div class="cm-rx">${EMOJIS.map((e) => html`<button type="button" class="${mineRx === e ? 'on' : ''}" data-action="chat-react" data-id="${m.id}" data-e="${e}" aria-label="React ${e}">${e}</button>`)}</div>` : ''}
       ${canPost ? html`<button type="button" class="cm-i" data-action="chat-reply" data-id="${m.id}">Reply</button>` : ''}
       <button type="button" class="cm-i" data-action="chat-copy" data-id="${m.id}">Copy text</button>
-      ${mine ? html`<button type="button" class="cm-i bad" data-action="chat-del" data-id="${m.id}">Delete</button>` : (m.admin ? '' : html`<button type="button" class="cm-i bad" data-action="chat-report" data-id="${m.id}">Report</button>`)}
+      ${canMod ? html`<button type="button" class="cm-i" data-action="chat-pin" data-id="${m.id}" data-on="${pinned ? 0 : 1}">${pinned ? 'Unpin' : 'Pin to the top'}</button>` : ''}
+      ${mine || canMod ? html`<button type="button" class="cm-i bad" data-action="chat-del" data-id="${m.id}">${mine ? 'Delete' : 'Delete (moderator)'}</button>` : ''}
+      ${!mine && !m.admin ? html`<button type="button" class="cm-i bad" data-action="chat-report" data-id="${m.id}">Report</button>` : ''}
       <button type="button" class="cm-i" data-action="chat-menu-close">Close</button></div>`.s;
     document.body.appendChild(wrap);
     wrap.querySelector('button')?.focus();
@@ -288,8 +295,18 @@ export const actions = {
     try { localStorage.setItem('alt-chat-as', el.dataset.v === '1' ? '1' : '0'); } catch (e) { /* ignore */ }
     document.querySelectorAll('.as-opt').forEach((b) => b.classList.toggle('on', b === el));
   },
+  async 'chat-pin'(el) {
+    closeMenu(); if (pinDlg) { pinDlg.close(); pinDlg = null; }
+    try { const r = await api('POST', '/api/chat/pin', { room: cur.id, id: el.dataset.id, on: el.dataset.on === '1' }); setPins(r.pins); toast(el.dataset.on === '1' ? 'Pinned.' : 'Unpinned.'); } catch (e) { toast(e.message, 'bad'); }
+  },
+  'chat-pins'() {
+    const pins = ((cur && cur.data.room.pins) || []).slice().reverse(); const mod = cur && cur.data.room.mod;
+    const dlg = dialog(html`<div class="sheet"><h3>Pinned messages</h3><div class="pin-list">${pins.map((p) => html`<div class="pin-row"><div class="grow"><b class="tiny">${p.name || 'Photo'}</b><p class="small">${p.text}</p></div><button class="btn ghost small" data-action="chat-pin-go" data-id="${p.mid}" type="button">Go to</button>${mod ? html`<button class="btn ghost small" data-action="chat-pin" data-id="${p.mid}" data-on="0" type="button">Unpin</button>` : ''}</div>`)}</div><div class="row end" style="margin-top:10px"><button class="btn ghost small" data-close type="button">Close</button></div></div>`);
+    pinDlg = dlg;
+  },
+  'chat-pin-go'(el) { if (pinDlg) { pinDlg.close(); pinDlg = null; } actions['chat-jump']({ dataset: { id: el.dataset.id } }); },
   'chat-img-open'(el) {
-    dialog(html`<div class="img-view"><img src="${el.dataset.src}" alt="Picture shared in the room"></div><div class="row end" style="margin-top:10px"><button class="btn ghost small" data-close type="button" autofocus>Close</button></div>`, { wide: true });
+    dialog(html`<div class="img-view"><img src="${el.dataset.src}" alt="Picture shared in the room"></div><div class="row end gap-s" style="margin-top:10px"><a class="btn primary small" href="${el.dataset.src}" download="altidian-picture.jpg">${icon('download', 15)} Save</a><button class="btn ghost small" data-close type="button" autofocus>Close</button></div>`, { wide: true });
   },
   'dm-find': debounce(async (el) => {
     const out = document.getElementById('dm-res'); if (!out) return;
