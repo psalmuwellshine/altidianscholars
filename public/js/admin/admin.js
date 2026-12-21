@@ -553,14 +553,15 @@ function studentTable(list) {
     <td><div class="row gap-s">${avatar(u.username, u.avatarId, 'sm')}<span><b>${u.username}</b></span></div></td><td>${u.departmentId ? dName(u.departmentId) : html`<span class="muted">Not set</span>`}${u.level ? html`<br><span class="tiny muted">${u.level} level</span>` : ''}</td><td>${u.rank}</td><td class="num">${u.points}</td><td class="num">${u.done}</td><td>${ago(u.lastLoginAt)}</td>
     <td>${u.paidUntil ? html`<span class="chip good">Pass to ${u.paidUntil}</span>` : html`<span class="chip grey">No pass</span>`}${u.unlockedCount ? html`<br><span class="tiny muted">+ ${u.unlockedCount} item${u.unlockedCount === 1 ? '' : 's'}</span>` : ''}</td>
     <td>${u.disabled ? html`<span class="chip bad">Disabled</span>` : html`<span class="chip good">Active</span>`}</td>
-    <td><div class="actions"><button class="btn ghost small" data-action="stu-view" data-id="${u.id}" type="button">View</button>
-    ${isMaster() ? html`<button class="btn ghost small" data-action="stu-access" data-id="${u.id}" type="button">Access</button>` : ''}
-    ${isMaster() ? html`<button class="btn ghost small icon" data-action="stu-edit" data-id="${u.id}" type="button" aria-label="Edit ${u.username}">${icon('edit', 16)}</button>` : ''}
-    ${canDo('passwords') ? html`<button class="btn ghost small" data-action="stu-pw" data-id="${u.id}" data-name="${u.username}" type="button">${icon('lock', 15)} Password</button>` : ''}
-    ${isMaster() ? html`<button class="btn ghost small" data-action="stu-rep" data-id="${u.id}" type="button">${u.rep ? 'Rep ✓' : 'Make rep'}</button>` : ''}
-    <button class="btn ghost small" data-action="chat-mute" data-id="${u.id}" data-name="${u.username}" data-state="${u.chatMuted ? 1 : 0}" type="button">${u.chatMuted ? 'Unmute chat' : 'Mute chat'}</button>
-    <button class="btn ghost small" data-action="stu-disable" data-id="${u.id}" data-name="${u.username}" data-state="${u.disabled ? 1 : 0}" type="button">${u.disabled ? 'Enable' : 'Disable'}</button>
-    ${isMaster() ? html`<button class="btn ghost small icon" data-action="stu-del" data-id="${u.id}" data-name="${u.username}" type="button" aria-label="Delete ${u.username}">${icon('trash', 16)}</button>` : ''}</div></td></tr>`)}</tbody></table></div>`;
+    <td class="stu-act"><button class="btn ghost small icon" data-action="stu-menu" type="button" aria-haspopup="true" aria-label="Actions for ${u.username}">${icon('more', 18)}</button>
+    <div class="stu-menu-src" hidden><button data-action="stu-view" data-id="${u.id}" type="button">View</button>
+    ${isMaster() ? html`<button data-action="stu-access" data-id="${u.id}" type="button">Access</button>` : ''}
+    ${isMaster() ? html`<button data-action="stu-edit" data-id="${u.id}" type="button">${icon('edit', 16)} Edit</button>` : ''}
+    ${canDo('passwords') ? html`<button data-action="stu-pw" data-id="${u.id}" data-name="${u.username}" type="button">${icon('lock', 16)} Password</button>` : ''}
+    ${isMaster() ? html`<button data-action="stu-rep" data-id="${u.id}" type="button">${u.rep ? 'Rep ✓ (remove)' : 'Make rep'}</button>` : ''}
+    <button data-action="chat-mute" data-id="${u.id}" data-name="${u.username}" data-state="${u.chatMuted ? 1 : 0}" type="button">${u.chatMuted ? 'Unmute chat' : 'Mute chat'}</button>
+    <button data-action="stu-disable" data-id="${u.id}" data-name="${u.username}" data-state="${u.disabled ? 1 : 0}" type="button">${u.disabled ? 'Enable account' : 'Disable account'}</button>
+    ${isMaster() ? html`<button class="danger" data-action="stu-del" data-id="${u.id}" data-name="${u.username}" type="button">${icon('trash', 16)} Delete</button>` : ''}</div></td></tr>`)}</tbody></table></div>`;
 }
 
 /* ---------- router ---------- */
@@ -855,6 +856,19 @@ const actions = {
   },
 
   /* students */
+  // The "•••" button on a student row: opens a small menu with every action for that student.
+  'stu-menu'(el) {
+    const was = document.querySelector('.stu-menu'); const same = was && was._for === el; closeStuMenu();
+    if (same) return;
+    const src = el.parentElement.querySelector('.stu-menu-src'); if (!src) return;
+    const m = document.createElement('div'); m.className = 'stu-menu'; m.setAttribute('role', 'menu'); m._for = el; m.innerHTML = src.innerHTML;
+    document.body.appendChild(m);
+    const r = el.getBoundingClientRect(); const h = m.offsetHeight; const w = m.offsetWidth;
+    const below = innerHeight - r.bottom, up = r.top > below && below < h + 12;
+    m.style.top = Math.max(8, up ? r.top - h - 6 : r.bottom + 6) + 'px';
+    m.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
+    el.setAttribute('aria-expanded', 'true');
+  },
   async 'stu-view'(el) {
     const p = await api('GET', '/api/admin/users/' + el.dataset.id);
     dialog(html`<div class="row gap">${avatar(p.user.username, p.user.avatarId, 'md')}<div><h3 style="margin:0">${p.user.username}</h3><p class="muted small">${p.user.departmentId ? dName(p.user.departmentId) + ', ' + p.user.level + ' level' : 'department not set'}</p><p class="muted small">Joined ${fmtDate(p.user.createdAt)} · last login ${ago(p.user.lastLoginAt)}</p>
@@ -1223,6 +1237,10 @@ document.addEventListener('change', async (ev) => {
   try { await actions[el.dataset.change](el, ev); } catch (e) { toast(e.message, 'bad'); }
 });
 
+function closeStuMenu() { const m = document.querySelector('.stu-menu'); if (m) { if (m._for) m._for.removeAttribute('aria-expanded'); m.remove(); } }
+document.addEventListener('click', (ev) => { const m = document.querySelector('.stu-menu'); if (!m) return; if (ev.target.closest('[data-action="stu-menu"]')) return; closeStuMenu(); }, true);
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeStuMenu(); });
+window.addEventListener('scroll', closeStuMenu, true); window.addEventListener('resize', closeStuMenu); window.addEventListener('hashchange', closeStuMenu);
 document.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-action]'); if (!el || !actions[el.dataset.action]) return;
   try { await actions[el.dataset.action](el, ev); } catch (e) { if (e instanceof ApiError && e.status === 401) return start(); toast(e.message, 'bad'); }
