@@ -12,6 +12,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { createStore } = require('./store');
 const H = require('./lib/helpers');
+const AL = require('./lib/auditlabels');
 const { FILE_TYPES } = require('./lib/files');
 const { seedAcademics } = require('./lib/academics');
 
@@ -137,13 +138,17 @@ async function main() {
           if (!who.master) {
             req.staffUser = who.user;
             if (req.method !== 'GET' && req.method !== 'HEAD') { // everything a staff member changes is written to a log the main admin can read
-              try { await store.put('audit', { id: H.newId(), at: Date.now(), uid: who.user.id, name: who.user.username, method: req.method, path: pathname }); } catch (e) { /* the log is best effort */ }
+              const entry = { id: H.newId(), at: Date.now(), uid: who.user.id, name: who.user.username, method: req.method, path: pathname, label: AL.describe(req.method, pathname), target: '' };
+              try { for (const [re, col, field] of AL.TARGETS) { const m = re.exec(pathname); if (m) { const d = await store.get(col, decodeURIComponent(m[1])); if (d) entry.target = String(d[field] || '').slice(0, 80); break; } } } catch (e) { /* best effort */ }
+              req._audit = entry;
+              res.on('finish', () => { entry.status = res.statusCode; entry.detail = AL.detailOf(req._auditBody); store.put('audit', entry).catch(() => {}); });
             }
           }
         }
         if (r.opts.limit && H.limited(req, ...r.opts.limit)) throw new HttpError(429, 'Too many requests. Please wait a bit and try again.');
         const raw = r.opts.raw ? await H.readRaw(req) : null;
         const body = !raw && ['POST', 'PUT'].includes(req.method) ? await H.readJson(req) : {};
+        req._auditBody = body;
         return await r.handler(req, res, { params: params.map(decodeURIComponent), query: url.searchParams, body, raw });
       }
       if (pathname.startsWith('/api/') || pathname.startsWith('/files/') || pathname.startsWith('/avatars/') || pathMatch) throw new HttpError(pathMatch ? 405 : 404, pathMatch ? 'Method not allowed.' : 'Not found.');
