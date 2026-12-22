@@ -113,7 +113,43 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
   route('POST', '/api/admin/winback/run', A, async (req, res) => {
     const cfg = await D.loadConfig(store); send(res, 200, Object.assign({ ok: true }, await sendWinback(cfg, Date.now())));
   });
-  const tick = () => runScheduled().then(runDaily).then(runWinback).catch((e) => console.error('schedule:', e.message));
+  // Exam season: an evening nudge each day while a paper is inside the window, plus a morning one in the last 3 days.
+  const ES = require('../lib/examseason');
+  async function sendExamSeason(cfg, now, slot) {
+    const today = D.lagosDate(now); const plan = await ES.plan(store, cfg, now, today, slot);
+    if (!plan.length) return { sent: 0, planned: 0 };
+    const { reached } = await push.notifyEach('daily', plan);
+    for (const p of plan) {
+      if (!reached.has(p.uid)) continue;
+      const u = await store.get('users', p.uid); if (!u) continue;
+      const ex = u.examNudge && u.examNudge.date === today ? u.examNudge : { date: today, slots: [] };
+      if (!ex.slots.includes(slot)) ex.slots.push(slot);
+      u.examNudge = ex; await store.put('users', u);
+    }
+    return { sent: reached.size, planned: plan.length };
+  }
+  async function runExamSeason() {
+    const cfg = await D.loadConfig(store); if (cfg.examBoost === false) return;
+    const hour = new Date(Date.now() + 3600000).getUTCHours(); const today = D.lagosDate();
+    const slot = hour >= 18 ? 'pm' : hour >= 7 ? 'am' : ''; if (!slot) return;
+    const flag = (await store.get('settings', 'exam-run')) || { id: 'exam-run', date: today, slots: [] };
+    if (flag.date !== today) { flag.date = today; flag.slots = []; }
+    for (const sl of ['am', 'pm']) {
+      if (sl === 'pm' && slot !== 'pm') continue;
+      if (flag.slots.includes(sl)) continue;
+      flag.slots.push(sl); await store.put('settings', flag);
+      await sendExamSeason(cfg, Date.now(), sl);
+    }
+  }
+  route('GET', '/api/admin/exam-season/preview', A, async (req, res) => {
+    const cfg = await D.loadConfig(store); const out = {};
+    for (const sl of ['am', 'pm']) { const p = await ES.plan(store, cfg, Date.now(), D.lagosDate(), sl); out[sl] = { count: p.length, sample: p.slice(0, 3).map((x) => ({ name: x.name, title: x.title, body: x.body })) }; }
+    send(res, 200, out);
+  });
+  route('POST', '/api/admin/exam-season/run', A, async (req, res, ctx) => {
+    const cfg = await D.loadConfig(store); const slot = (ctx.body && ctx.body.slot) === 'am' ? 'am' : 'pm'; send(res, 200, Object.assign({ ok: true }, await sendExamSeason(cfg, Date.now(), slot)));
+  });
+  const tick = () => runScheduled().then(runDaily).then(runExamSeason).then(runWinback).catch((e) => console.error('schedule:', e.message));
   if (!process.env.NO_REMINDERS) { setTimeout(tick, 10000).unref(); setInterval(tick, 60 * 1000).unref(); }
   route('POST', '/api/admin/schedule/run', A, async (req, res) => { await runScheduled(); await runDaily(); send(res, 200, { ok: true }); });
 

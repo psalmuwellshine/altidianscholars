@@ -22,7 +22,7 @@ const csvCell = (v) => {
 };
 const csv = (rows) => rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 
-module.exports = function registerAdmin({ route, store, send, push, userOf }) {
+module.exports = function registerAdmin({ route, store, send, push, userOf, trash }) {
   const A = { admin: true };
 
   // A WhatsApp number (0815 117 9933, +234 815 117 9933) or a WhatsApp link, saved as a wa.me link.
@@ -113,6 +113,33 @@ module.exports = function registerAdmin({ route, store, send, push, userOf }) {
     });
   });
 
+  /* ---------- weekly summary (main admin) ---------- */
+  route('GET', '/api/admin/summary', A, async (req, res) => {
+    const now = Date.now(); const from = now - 7 * day; const prev = now - 14 * day;
+    const [users, scores, quizzes, materials, reports, audit, subs] = await Promise.all([store.list('users'), store.list('scores'), store.list('quizzes'), store.list('materials'), store.list('reports'), store.list('audit'), store.list('push')]);
+    const joined = users.filter((u) => (u.createdAt || 0) > from).length; const joinedBefore = users.filter((u) => (u.createdAt || 0) > prev && (u.createdAt || 0) <= from).length;
+    const active = users.filter((u) => Math.max(u.lastSeenAt || 0, u.lastLoginAt || 0) > from).length;
+    const byQuiz = new Map(); let attempts = 0; const who = new Set(); let before = 0;
+    for (const sc of scores) for (const h of D.historyOf(sc)) {
+      if ((h.at || 0) > from) { attempts++; who.add(sc.id); byQuiz.set(h.q, (byQuiz.get(h.q) || 0) + 1); } else if ((h.at || 0) > prev) before++;
+    }
+    const title = new Map(quizzes.map((q) => [q.id, q.title + ' (' + q.course + ')']));
+    const top = [...byQuiz.entries()].filter(([id]) => title.has(id)).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, n]) => ({ title: title.get(id), attempts: n }));
+    const newMat = materials.filter((m) => (m.addedAt || 0) > from && !m.hidden).length; const newQz = quizzes.filter((q) => (q.addedAt || 0) > from && !q.hidden).length;
+    const openReports = reports.filter((r) => !r.resolved && r.status !== 'resolved').length;
+    const staffActs = audit.filter((a) => (a.at || 0) > from && a.status < 400); const byName = {};
+    staffActs.forEach((a) => { byName[a.name || 'admin'] = (byName[a.name || 'admin'] || 0) + 1; });
+    const scheduled = [...materials, ...quizzes].filter((d) => d.publishAt).length;
+    const out = { from, to: now, joined, joinedBefore, active, total: users.length, attempts, attemptsBefore: before, takers: who.size, top, newMat, newQz, openReports, staffActions: staffActs.length, byStaff: byName, scheduled, devices: subs.length };
+    const arrow = (a, b) => (a > b ? ' (up from ' + b + ')' : a < b ? ' (down from ' + b + ')' : ' (same as last week)');
+    out.text = ['Altidian this week', '',
+      'New students: ' + joined + arrow(joined, joinedBefore), 'Students who came back: ' + active + ' of ' + users.length,
+      'Quiz attempts: ' + attempts + arrow(attempts, before) + ', by ' + who.size + ' students',
+      top.length ? 'Most-taken quizzes: ' + top.map((t) => t.title + ' x' + t.attempts).join('; ') : 'No quizzes were taken.',
+      'Added: ' + newMat + ' resources, ' + newQz + ' quizzes', 'Open problem reports: ' + openReports,
+      'Admin actions: ' + staffActs.length + (scheduled ? '. Waiting to go live: ' + scheduled : '')].join('\n');
+    send(res, 200, out);
+  });
   /* ---------- students ---------- */
   const userRow = (u, rec, quizIds) => {
     const p = D.pointsFor(rec, quizIds);
@@ -409,6 +436,7 @@ module.exports = function registerAdmin({ route, store, send, push, userOf }) {
     }
     if (link && !isHttp(link)) throw new HttpError(400, 'The link must start with http:// or https://.');
     const doc = { id: existing ? existing.id : newId(), title, course, kind, addedAt: existing ? existing.addedAt : Date.now(), pinned: bool(b.pinned), hidden: bool(b.hidden) };
+    readPublishAt(b, doc);
     if (scope !== 'course') { doc.scope = scope; if (departmentId) doc.departmentId = departmentId; if (facultyId) doc.facultyId = facultyId; }
     if (existing) ['by', 'byName', 'status', 'approvedAt', 'reason'].forEach((k) => { if (existing[k] !== undefined) doc[k] = existing[k]; });
     if (scope === 'course') { readPaid(b, doc); if (doc.paid && bool(b.appOnly)) doc.appOnly = true; } // campus documents are always free
@@ -461,11 +489,26 @@ module.exports = function registerAdmin({ route, store, send, push, userOf }) {
     await saveMaterial(r);
     send(res, 200, { ok: true });
   });
+  const byWho = (req) => (req.staffUser ? req.staffUser.username : 'Main admin');
+  /* ---------- recycle bin ---------- */
+  const whoPerms = (req) => (req.staffUser ? { master: false, perms: (req.staffUser.staff && req.staffUser.staff.perms) || [] } : { master: true, perms: [] });
+  route('GET', '/api/admin/trash', { admin: 'any' }, async (req, res) => send(res, 200, { days: trash.KEEP_DAYS, items: await trash.list(whoPerms(req)) }));
+  route('POST', '/api/admin/trash/:id/restore', { admin: 'any' }, async (req, res, ctx) => {
+    const r = await trash.restore(ctx.params[0], whoPerms(req));
+    if (r.error) throw new HttpError(r.status || 400, r.error);
+    send(res, 200, r);
+  });
+  route('DELETE', '/api/admin/trash/:id', A, async (req, res, ctx) => {
+    const t = await store.get('trash', ctx.params[0]); if (t) await trash.purge(t);
+    send(res, 200, { ok: true });
+  });
+  if (!process.env.NO_REMINDERS) { setTimeout(() => trash.sweep().catch(() => {}), 60000).unref(); setInterval(() => trash.sweep().catch(() => {}), 6 * 3600000).unref(); }
+
   route('DELETE', '/api/admin/materials/:id', { admin: 'content' }, async (req, res, ctx) => {
     const m = await store.get('materials', ctx.params[0]);
     if (m && m.paid && req.staffUser) throw new HttpError(403, 'Only the main admin can delete a paid item.');
-    if (m) { if (m.fileId) await store.delFile(m.fileId); await store.del('materials', m.id); }
-    send(res, 200, { ok: true });
+    const trashId = m ? await trash.keep('materials', m, byWho(req)) : '';
+    send(res, 200, { ok: true, trashId });
   });
 
 
@@ -572,8 +615,30 @@ module.exports = function registerAdmin({ route, store, send, push, userOf }) {
       const e = clean(q.e, 800); if (e) item.e = e;
       return item;
     });
-    return readPaid(b, { id: existing ? existing.id : newId(), title, course, questions, addedAt: existing ? existing.addedAt : Date.now(), hidden: bool(b.hidden) });
+    return readPaid(b, readPublishAt(b, { id: existing ? existing.id : newId(), title, course, questions, addedAt: existing ? existing.addedAt : Date.now(), hidden: bool(b.hidden) }));
   }
+  // Scheduled posting: a hidden item with a future publishAt is shown (and announced) by the timer when the time comes.
+  function readPublishAt(b, doc) {
+    delete doc.publishAt;
+    const raw = b.publishAt; if (raw === undefined || raw === null || raw === '' || !doc.hidden) return doc;
+    const str = String(raw).trim(); const ms = typeof raw === 'number' ? raw : Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(str) ? str : str + (str.length <= 16 ? ':00+01:00' : '+01:00')); // no zone given means Nigeria time
+    if (!Number.isFinite(ms)) throw new HttpError(400, 'That publish time is not a valid date and time.');
+    if (ms > Date.now() + 30000) { if (ms > Date.now() + 366 * 86400000) throw new HttpError(400, 'Choose a publish time within the next year.'); doc.publishAt = ms; }
+    return doc;
+  }
+  async function publishDue() {
+    const now = Date.now();
+    for (const col of ['materials', 'quizzes']) {
+      for (const d of await store.list(col)) {
+        if (!d.publishAt || d.publishAt > now) continue;
+        delete d.publishAt; d.hidden = false; d.addedAt = now; await store.put(col, d);
+        if (d.scope) notifyCampus(d, 'New campus document', d.title);
+        else notifyCourse(d.course, 'materials', 'New ' + d.course + (col === 'quizzes' ? ' quiz' : ' resource'), d.title);
+      }
+    }
+  }
+  if (!process.env.NO_REMINDERS) setInterval(() => publishDue().catch((e) => console.error('publish:', e.message)), 60000).unref();
+  route('POST', '/api/admin/publish-due', A, async (req, res) => { await publishDue(); send(res, 200, { ok: true }); });
   route('GET', '/api/admin/quizzes', { admin: 'content' }, async (req, res) => {
     const [quizzes, scores] = await Promise.all([store.list('quizzes'), store.list('scores')]);
     const stats = D.quizStats(scores, quizzes);
@@ -599,8 +664,8 @@ module.exports = function registerAdmin({ route, store, send, push, userOf }) {
   route('DELETE', '/api/admin/quizzes/:id', { admin: 'content' }, async (req, res, ctx) => {
     const q0 = await store.get('quizzes', ctx.params[0]);
     if (q0 && q0.paid && req.staffUser) throw new HttpError(403, 'Only the main admin can delete a paid item.');
-    await store.del('quizzes', ctx.params[0]);
-    send(res, 200, { ok: true });
+    const trashId = q0 ? await trash.keep('quizzes', q0, byWho(req)) : '';
+    send(res, 200, { ok: true, trashId });
   });
 
   /* ---------- events ---------- */
@@ -640,8 +705,9 @@ module.exports = function registerAdmin({ route, store, send, push, userOf }) {
     send(res, 200, { ok: true });
   });
   route('DELETE', '/api/admin/events/:id', { admin: 'notices' }, async (req, res, ctx) => {
-    await store.del('events', ctx.params[0]);
-    send(res, 200, { ok: true });
+    const e0 = await store.get('events', ctx.params[0]);
+    const trashId = e0 ? await trash.keep('events', e0, byWho(req)) : '';
+    send(res, 200, { ok: true, trashId });
   });
 
   /* ---------- announcement banner ---------- */
@@ -722,6 +788,8 @@ module.exports = function registerAdmin({ route, store, send, push, userOf }) {
       maxDevices: (() => { if (b.maxDevices === undefined || b.maxDevices === '') return cur.maxDevices; const n = Number(b.maxDevices); if (!Number.isInteger(n) || n < 0 || n > 5) throw new HttpError(400, 'Devices per student must be a whole number from 0 to 5 (0 means no limit).'); return n; })(),
       groupMax: (() => { if (b.groupMax === undefined || b.groupMax === '') return cur.groupMax; const n = Number(b.groupMax); if (!Number.isInteger(n) || n < 2 || n > 500) throw new HttpError(400, 'Study group size must be a whole number from 2 to 500.'); return n; })(),
       groupMaxV: 2,
+      examBoost: b.examBoost === undefined ? cur.examBoost !== false : bool(b.examBoost),
+      examWindow: (() => { if (b.examWindow === undefined || b.examWindow === '') return cur.examWindow || 14; const n = Number(b.examWindow); if (!Number.isInteger(n) || n < 3 || n > 30) throw new HttpError(400, 'Exam season must start 3 to 30 days before the exam.'); return n; })(),
       winbackOn: b.winbackOn === undefined ? cur.winbackOn !== false : bool(b.winbackOn),
       winbackDays: (() => { if (b.winbackDays === undefined || b.winbackDays === '') return cur.winbackDays || 4; const n = Number(b.winbackDays); if (!Number.isInteger(n) || n < 2 || n > 30) throw new HttpError(400, 'Days away must be from 2 to 30.'); return n; })(),
       winbackGap: (() => { if (b.winbackGap === undefined || b.winbackGap === '') return cur.winbackGap || 7; const n = Number(b.winbackGap); if (!Number.isInteger(n) || n < 2 || n > 60) throw new HttpError(400, 'Days between reminders must be from 2 to 60.'); return n; })(),

@@ -13,7 +13,7 @@ const MAX_UPLOAD = 8 * 1024 * 1024;
 const TT_KINDS = ['class', 'exam', 'test', 'other'];
 const DAY = 86400000;
 
-module.exports = function registerCommunity({ route, store, send, userOf, push }) {
+module.exports = function registerCommunity({ route, store, send, userOf, push, trash }) {
   const A = { admin: true };
   const need = async (req) => { const u = await userOf(req); if (!u) throw new HttpError(401, 'Please log in first.'); return u; };
   const needRep = async (req) => { const u = await need(req); const scope = Cl.repScope(u); if (!scope) throw new HttpError(403, 'You are not a class rep.'); return { user: u, scope }; };
@@ -266,7 +266,10 @@ module.exports = function registerCommunity({ route, store, send, userOf, push }
     doc.byName = 'Admin';
     await store.put('timetable', doc); announceEntry(doc, audienceOfScope(doc.departmentId ? { departmentId: doc.departmentId, level: doc.level || 0 } : { level: doc.level || 0 })); send(res, 200, { ok: true });
   });
-  route('DELETE', '/api/admin/timetable/:id', { admin: 'notices' }, async (req, res, ctx) => { await store.del('timetable', ctx.params[0]); send(res, 200, { ok: true }); });
+  route('DELETE', '/api/admin/timetable/:id', { admin: 'notices' }, async (req, res, ctx) => {
+    const t0 = await store.get('timetable', ctx.params[0]); const trashId = t0 ? await trash.keep('timetable', t0, req.staffUser ? req.staffUser.username : 'Main admin') : '';
+    send(res, 200, { ok: true, trashId });
+  });
   // Students keep their own private entries too (revision slots, a test the lecturer announced in class).
   route('POST', '/api/timetable/mine', { limit: ['mytt', 60, 60 * 60 * 1000] }, async (req, res, ctx) => {
     const u = await need(req);
