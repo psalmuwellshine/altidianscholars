@@ -95,12 +95,19 @@ async function main() {
     if (need !== 'any' && !u.staff.perms.includes(need)) return null;
     return { master: false, user: u };
   }
+  // One line of the Admin activity log, with the name of the thing that is being changed (looked up before the change).
+  async function auditEntry(user, method, pathname) {
+    const entry = { id: H.newId(), at: Date.now(), uid: user.id, name: user.username, method, path: pathname, label: AL.describe(method, pathname), target: '' };
+    try { for (const [re, col, field] of AL.TARGETS) { const m = re.exec(pathname); if (m) { const d = await store.get(col, decodeURIComponent(m[1])); if (d) entry.target = String(d[field] || '').slice(0, 80); break; } } } catch (e) { /* best effort */ }
+    return entry;
+  }
   const stats = require('./lib/stats')(store);
   require('./routes/public')({ route, store, send, userOf, fileTypes: FILE_TYPES, stats });
   const push = require('./lib/push')(store);
-  require('./routes/admin')({ route, store, send, push, userOf });
+  const trash = require('./lib/trash')(store);
+  require('./routes/admin')({ route, store, send, push, userOf, trash });
   require('./routes/chat')({ route, store, send, userOf, push });
-  require('./routes/community')({ route, store, send, userOf, push });
+  require('./routes/community')({ route, store, send, userOf, push, trash });
   require('./routes/extras')({ route, store, send, userOf, push, stats });
   require('./routes/ai')({ route, store, send, userOf });
   require('./routes/election')({ route, store, send, userOf });
@@ -108,6 +115,38 @@ async function main() {
   require('./routes/paystack')({ route, store, send, userOf, push });
   require('./routes/backup')({ route, store, send });
   require('./routes/passkey')({ route, store, send, userOf });
+
+
+  /* ---- bulk actions: the same real route runs once for every chosen item ---- */
+  const BM = require('./lib/bulkmap');
+  route('POST', '/api/admin/bulk', { admin: 'any' }, async (req, res, ctx) => {
+    const kind = String(ctx.body.kind || ''); const action = String(ctx.body.action || '');
+    const spec = BM.MAP[kind]; const op = spec && spec.ops[action];
+    if (!op) throw new HttpError(400, 'That bulk action does not exist.');
+    const ids = Array.from(new Set(Array.isArray(ctx.body.ids) ? ctx.body.ids.map(String) : [])).filter((x) => H.okId(x));
+    if (!ids.length) throw new HttpError(400, 'Choose at least one item.');
+    if (ids.length > BM.MAX) throw new HttpError(400, 'Choose up to ' + BM.MAX + ' items at a time.');
+    const results = []; const trashed = [];
+    for (const id of ids) {
+      const doc = await store.get(spec.collection, id);
+      if (!doc) { results.push({ id, ok: false, error: 'Not found.' }); continue; }
+      const [method, p, body] = op(id, doc, ctx.body.value);
+      const r = routes.find((x) => x.method === method && x.re.test(p));
+      const who = r && await adminWho(req, r.opts.admin);
+      if (!who) { results.push({ id, ok: false, error: 'You do not have permission for this.' }); continue; }
+      if (!who.master && kind === 'students' && (doc.staff || doc.id === who.user.id)) { results.push({ id, ok: false, error: 'Admin accounts are not changed in bulk.' }); continue; }
+      const entry = who.master ? null : await auditEntry(who.user, method, p);
+      const fres = { req: { headers: {} }, statusCode: 200, headersSent: false, writeHead(s) { this.statusCode = s; }, setHeader() {}, getHeader() {}, on() {}, end(b) { this.body = b; } };
+      const rq = Object.create(req); rq.method = method; rq.staffUser = who.master ? undefined : who.user; rq._auditBody = body;
+      let status = 200; let error = '';
+      try { await r.handler(rq, fres, { params: [id], query: new URLSearchParams(), body, raw: null }); status = fres.statusCode; } catch (e) { status = e.status || 500; error = e instanceof HttpError ? e.message : 'That one failed.'; }
+      if (status >= 400 && !error) { try { error = JSON.parse(fres.body).error || 'That one failed.'; } catch (e) { error = 'That one failed.'; } }
+      if (entry) { entry.status = status; entry.detail = 'Bulk action on ' + ids.length + ' item' + (ids.length === 1 ? '' : 's') + (AL.detailOf(body) ? ': ' + AL.detailOf(body) : ''); store.put('audit', entry).catch(() => {}); }
+      if (status < 400) { try { const j = JSON.parse(fres.body || '{}'); if (j.trashId) trashed.push(j.trashId); } catch (e) { /* no id */ } }
+      results.push(status < 400 ? { id, ok: true } : { id, ok: false, error });
+    }
+    send(res, 200, { done: results.filter((x) => x.ok).length, failed: results.filter((x) => !x.ok).length, results, trash: trashed });
+  });
 
   // The old Render address (…onrender.com) sends visitors to Altidian's own address, on the same page they asked for.
   const CANONICAL = (process.env.CANONICAL_URL || 'https://altidian.com.ng').replace(/\/+$/, '');
@@ -137,9 +176,8 @@ async function main() {
           if (!who) throw new HttpError(401, 'Admin login required.');
           if (!who.master) {
             req.staffUser = who.user;
-            if (req.method !== 'GET' && req.method !== 'HEAD') { // everything a staff member changes is written to a log the main admin can read
-              const entry = { id: H.newId(), at: Date.now(), uid: who.user.id, name: who.user.username, method: req.method, path: pathname, label: AL.describe(req.method, pathname), target: '' };
-              try { for (const [re, col, field] of AL.TARGETS) { const m = re.exec(pathname); if (m) { const d = await store.get(col, decodeURIComponent(m[1])); if (d) entry.target = String(d[field] || '').slice(0, 80); break; } } } catch (e) { /* best effort */ }
+            if (req.method !== 'GET' && req.method !== 'HEAD' && pathname !== '/api/admin/bulk') { // everything a staff member changes is written to a log the main admin can read
+              const entry = await auditEntry(who.user, req.method, pathname);
               req._audit = entry;
               res.on('finish', () => { entry.status = res.statusCode; entry.detail = AL.detailOf(req._auditBody); store.put('audit', entry).catch(() => {}); });
             }
