@@ -10,7 +10,6 @@ const read = () => { if (blocked) return last; try { return Number(localStorage.
 // force: a fresh login always starts a new clock.
 export function touch(force) {
   const now = Date.now();
-  if (force) { try { localStorage.removeItem('alt-dismissed'); } catch (e) { /* ignore */ } }
   if (!force && now - last < 5000) return;
   last = now;
   try { localStorage.setItem(KEY, String(now)); } catch (e) { blocked = true; }
