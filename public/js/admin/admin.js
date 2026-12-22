@@ -1,6 +1,7 @@
 /* Altidian admin control panel. */
 import { html, raw, mount, icon, api, toast, dialog, confirmBox, fmtDate, ago, pct, initial, avatar, kindLabel, initTheme, toggleTheme, readFile, squarePhoto, debounce, eventDate, todayKey, plural, ApiError } from '../core/ui.js';
 import { parseBulk } from './bulk.js';
+import { initTools } from './tools.js';
 import { embedOf } from '../core/video.js';
 import { placeFields, placeChange } from '../pages/shared.js';
 import { reasonLabel } from '../pages/report.js';
@@ -35,15 +36,20 @@ const SECTIONS = [
   { id: 'settings', label: 'Site settings', icon: 'settings' },
   { id: 'staff', label: 'Admins and permissions', icon: 'shield' },
   { id: 'activity', label: 'Admin activity', icon: 'clock' },
+  { id: 'trash', label: 'Recycle bin', icon: 'trash' },
   { id: 'backup', label: 'Backup', icon: 'download' },
 ];
 // An admin (a student with admin permissions) only sees the sections their permissions allow. The main admin sees everything.
 const PERM_OF = { overview: 'analytics', signups: 'analytics', analytics: 'analytics', students: 'students', academics: 'academics', materials: 'content', quizzes: 'content', events: 'notices', notice: 'notices', timetable: 'notices', uploads: 'uploads', chat: 'moderation', reports: 'moderation', board: 'moderation' };
 const isMaster = () => !A.me || A.me.master;
 const canDo = (perm) => isMaster() || !!(A.me && A.me.staff && A.me.staff.perms.includes(perm));
-const allowed = (id) => !A.me || A.me.master || (PERM_OF[id] && A.me.staff && A.me.staff.perms.includes(PERM_OF[id]));
+const allowed = (id) => !A.me || A.me.master || (id === 'trash' ? canDo('content') || canDo('notices') : PERM_OF[id] && A.me.staff && A.me.staff.perms.includes(PERM_OF[id]));
 const firstAllowed = () => (SECTIONS.find((s) => allowed(s.id)) || {}).id || 'overview';
 const A = { me: null, config: null, acad: { faculties: [], departments: [], courses: [] }, cache: {}, search: '', dept: '', level: '' };
+// Saved filters: the student and course filters are remembered on this device, so the table opens the way you left it.
+const FKEY = 'alt-admin-filters'; const FKEYS = ['search', 'dept', 'level', 'cdept', 'clevel'];
+try { const f = JSON.parse(localStorage.getItem(FKEY) || '{}') || {}; FKEYS.forEach((k) => { if (typeof f[k] === 'string') A[k] = f[k].slice(0, 80); }); } catch (e) { /* storage blocked: filters just are not remembered */ }
+const saveFilters = () => { try { localStorage.setItem(FKEY, JSON.stringify(Object.fromEntries(FKEYS.map((k) => [k, A[k] || ''])))); } catch (e) { /* ignore */ } };
 const fakeS = () => ({ state: { academics: A.acad } });
 const loadAcad = async () => { A.acad = await api('GET', '/api/admin/academics'); };
 const dName = (id) => (A.acad.departments.find((d) => d.id === id) || {}).name || '';
@@ -104,6 +110,13 @@ const empty = (ic, t, s) => html`<div class="empty">${icon(ic, 34)}<h3>${t}</h3>
 const ACT = { uid: '', from: '', to: '', q: '', skip: 0 };
 const lagos = (t) => { const d = new Date(t); const o = { timeZone: 'Africa/Lagos' }; return { day: d.toLocaleDateString('en-GB', Object.assign({ weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }, o)), time: d.toLocaleTimeString('en-GB', Object.assign({ hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }, o)) }; };
 const views = {
+  async trash() {
+    const r = await api('GET', '/api/admin/trash'); const master = isMaster();
+    return html`${head('Recycle bin', 'Deleted resources, quizzes, events and timetable entries wait here for ' + r.days + ' days. Put one back, or it is removed for good after that.')}
+      <section class="sec">${r.items.length ? html`<div class="tbl-wrap"><table><thead><tr><th>Item</th><th>Type</th><th>Deleted by</th><th>When</th><th class="num">Days left</th><th></th></tr></thead><tbody>${r.items.map((t) => html`<tr>
+        <td><b>${t.title}</b>${t.paid ? html` <span class="chip grey">Paid</span>` : ''}</td><td>${t.kindName}</td><td>${t.by}</td><td>${ago(t.at)}</td><td class="num">${t.daysLeft}</td>
+        <td><div class="actions"><button class="btn ghost small" data-action="trash-restore" data-id="${t.id}" type="button">Put back</button>${master ? html`<button class="btn ghost small" data-action="trash-purge" data-id="${t.id}" data-name="${t.title}" type="button">Delete for good</button>` : ''}</div></td></tr>`)}</tbody></table></div>` : html`<div class="card empty"><p>The recycle bin is empty.</p></div>`}</section>`;
+  },
   async activity() {
     const qs = new URLSearchParams({ uid: ACT.uid, from: ACT.from, to: ACT.to, q: ACT.q, skip: String(ACT.skip) });
     const r = await api('GET', '/api/admin/audit?' + qs.toString());
@@ -137,13 +150,18 @@ const views = {
   async overview() {
     const o = await api('GET', '/api/admin/overview'); const t = o.totals;
     const bk = await api('GET', '/api/admin/backup/status').catch(() => null);
+    const k = (ic, n, l, sub) => html`<div class="kpi">${icon(ic, 22)}<b>${n}</b><span>${l}</span>${sub ? html`<div class="tiny muted">${sub}</div>` : ''}</div>`;
+    const sm = isMaster() ? await api('GET', '/api/admin/summary').catch(() => null) : null; A.cache.summary = sm;
+    const summaryCard = sm ? html`<section class="sec"><div class="card"><div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap"><h3 style="margin:0">This week at a glance</h3><button class="btn ghost small" data-action="sum-copy" type="button">Copy as text</button></div>
+      <div class="k-grid" style="margin-top:12px">${k('users', sm.joined, 'New students', sm.joined > sm.joinedBefore ? 'up from ' + sm.joinedBefore : sm.joined < sm.joinedBefore ? 'down from ' + sm.joinedBefore : 'same as last week')}${k('quiz', sm.attempts, 'Quiz attempts', sm.takers + ' students took part')}${k('book', sm.newMat + sm.newQz, 'Added this week', sm.newMat + ' resources, ' + sm.newQz + ' quizzes')}${k('flag', sm.openReports, 'Open reports', sm.staffActions + ' admin actions')}</div>
+      <p class="tiny muted" style="margin-top:10px">${sm.active} of ${sm.total} students came back in the last 7 days.${sm.scheduled ? ' ' + sm.scheduled + ' item' + (sm.scheduled === 1 ? ' is' : 's are') + ' waiting to go live.' : ''}${sm.top.length ? ' Most taken: ' + sm.top[0].title + '.' : ''}</p></div></section>` : '';
     const stale = bk && (!bk.dataAt || Date.now() - bk.dataAt > 7 * 86400000);
     const backupNudge = stale ? html`<div class="alert warning" role="status" style="margin-bottom:14px">${icon('download', 18)} <span>${bk.dataAt ? 'Your last data backup was ' + ago(bk.dataAt) + '.' : 'You have never downloaded a backup.'} <a href="#backup"><b>Download a backup now</b></a>.</span></div>` : '';
     const max = Math.max(1, ...o.series.map((d) => d.attempts));
     const sx = Math.max(1, ...o.series.map((d) => d.signups));
-    const k = (ic, n, l, sub) => html`<div class="kpi">${icon(ic, 22)}<b>${n}</b><span>${l}</span>${sub ? html`<div class="tiny muted">${sub}</div>` : ''}</div>`;
     return html`${head('Overview', 'How the platform is doing right now.', html`<a class="btn ghost small" href="/" target="_blank" rel="noopener">View site</a>`)}
       ${backupNudge}
+      ${summaryCard}
       <div class="k-grid">${k('users', t.students, 'Students', t.activeWeek + ' active this week')}${k('book', t.materials, 'Resources', t.hiddenMaterials ? t.hiddenMaterials + ' hidden' : 'all visible')}${k('quiz', t.quizzes, 'Quizzes', t.hiddenQuizzes ? t.hiddenQuizzes + ' hidden' : 'all visible')}${k('star', t.attempts, 'Quiz attempts', t.guests ? t.guests + ' guest players' : '')}</div>
       <div class="k-grid" style="margin-top:12px">${k('calendar', t.upcoming, 'Upcoming events')}${k('shield', t.disabled, 'Disabled accounts')}${k('file', o.storage === 'mongodb' ? 'MongoDB' : 'File', 'Storage', o.storage === 'file' ? 'Resets on free hosting. Use MongoDB.' : 'Permanent')}</div>
       <section class="sec"><div class="card"><h3>Quiz attempts, last 14 days</h3>
@@ -246,7 +264,7 @@ const views = {
     await loadAcad(); const list = await api('GET', '/api/admin/materials'); A.cache.materials = list;
     return html`${head('Resources',plural(list.length, 'resource') + '. Notes, past questions, slides, videos and links.', html`<button class="btn ghost" data-action="mat-bulk" type="button">${icon('upload', 18)} Bulk upload</button> <button class="btn primary" data-action="mat-new" type="button">${icon('plus', 18)} Add resource</button>`)}
       ${list.length ? html`<div class="tbl-wrap"><table><thead><tr><th>Title</th><th>For</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${list.map((m) => html`<tr><td><b>${m.title}</b><br><span class="tiny muted">${m.fileName || m.link || 'Notes only'}</span></td><td><span class="chip">${m.scope === 'department' ? dName(m.departmentId) || 'Department' : m.scope === 'faculty' ? fName(m.facultyId) || 'Faculty' : m.scope === 'university' ? 'Whole university' : m.course}</span></td><td>${kindLabel[m.kind] || m.kind}</td>
-        <td>${m.paid ? html`<span class="chip brand">${naira(m.price)}</span> ` : ''}${m.pinned ? html`<span class="chip brand">Pinned</span> ` : ''}${m.hidden ? html`<span class="chip grey">Hidden</span>` : html`<span class="chip good">Live</span>`}</td>
+        <td>${m.paid ? html`<span class="chip brand">${naira(m.price)}</span> ` : ''}${m.pinned ? html`<span class="chip brand">Pinned</span> ` : ''}${m.publishAt ? html`<span class="chip brand">Goes live ${whenLabel(m.publishAt)}</span>` : m.hidden ? html`<span class="chip grey">Hidden</span>` : html`<span class="chip good">Live</span>`}</td>
         <td><div class="actions"><button class="btn ghost small icon" data-action="mat-pin" data-id="${m.id}" type="button" title="${m.pinned ? 'Unpin' : 'Pin to top'}" aria-label="${m.pinned ? 'Unpin' : 'Pin'}">${icon('pin', 17)}</button>
         <button class="btn ghost small icon" data-action="mat-hide" data-id="${m.id}" type="button" title="${m.hidden ? 'Show' : 'Hide'}" aria-label="${m.hidden ? 'Show' : 'Hide'}">${icon(m.hidden ? 'eye' : 'eyeoff', 17)}</button>
         <button class="btn ghost small icon" data-action="mat-edit" data-id="${m.id}" type="button" title="Edit" aria-label="Edit ${m.title}">${icon('edit', 17)}</button>
@@ -278,7 +296,7 @@ const views = {
     const list = await api('GET', '/api/admin/quizzes'); A.cache.quizzes = list;
     return html`${head('Quizzes', plural(list.length, 'quiz', 'quizzes') + '.', html`<button class="btn primary" data-action="qz-new" type="button">${icon('plus', 18)} New quiz</button>`)}
       ${list.length ? html`<div class="tbl-wrap"><table><thead><tr><th>Quiz</th><th>Course</th><th class="num">Questions</th><th class="num">Attempts</th><th class="num">Avg</th><th>Status</th><th></th></tr></thead><tbody>${list.map((q) => html`<tr><td><b>${q.title}</b></td><td><span class="chip">${q.course}</span></td><td class="num">${q.questions.length}</td><td class="num">${q.stats.attempts}</td><td class="num">${q.stats.avgPct === null ? '—' : q.stats.avgPct + '%'}</td>
-        <td>${q.paid ? html`<span class="chip brand">${naira(q.price)}</span> ` : ''}${q.hidden ? html`<span class="chip grey">Hidden</span>` : html`<span class="chip good">Live</span>`}</td>
+        <td>${q.paid ? html`<span class="chip brand">${naira(q.price)}</span> ` : ''}${q.publishAt ? html`<span class="chip brand">Goes live ${whenLabel(q.publishAt)}</span>` : q.hidden ? html`<span class="chip grey">Hidden</span>` : html`<span class="chip good">Live</span>`}</td>
         <td><div class="actions"><button class="btn ghost small icon" data-action="qz-hide" data-id="${q.id}" type="button" title="${q.hidden ? 'Show' : 'Hide'}" aria-label="${q.hidden ? 'Show' : 'Hide'} ${q.title}">${icon(q.hidden ? 'eye' : 'eyeoff', 17)}</button>
         <button class="btn ghost small icon" data-action="qz-edit" data-id="${q.id}" type="button" title="Edit" aria-label="Edit ${q.title}">${icon('edit', 17)}</button>
         <button class="btn ghost small icon" data-action="qz-del" data-id="${q.id}" type="button" title="Delete" aria-label="Delete ${q.title}">${icon('trash', 17)}</button></div></td></tr>`)}</tbody></table></div>` : empty('quiz', 'No quizzes yet', 'Create a quiz or paste many questions at once.')}`;
@@ -503,6 +521,9 @@ const views = {
           <label class="field"><span>Most reminders before they return</span><input name="winbackMax" type="number" min="1" max="10" value="${c.winbackMax || 3}"></label>
           <label class="field"><span>Hour sent (Nigeria time, 6 to 21)</span><input name="winbackHour" type="number" min="6" max="21" value="${c.winbackHour === undefined ? 17 : c.winbackHour}"></label></div>
           <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button class="btn ghost" type="button" data-action="winback-preview">Preview who would get one</button><button class="btn ghost" type="button" data-action="winback-run">Send now</button></div></div>
+        <div class="card" style="margin-top:16px"><h3 style="margin-bottom:6px">Exam season</h3><p class="muted small" style="margin-bottom:12px">When an exam or test on the timetable is close, students in that class get a reminder every evening about it, and two a day in the last 3 days. Each one names the paper and points to the quiz they should beat.</p>
+          ${tg('examBoost', c.examBoost !== false, 'Send extra reminders in exam season', 'Students who turned off daily notifications are never sent these.')}
+          <label class="field" style="margin-top:10px"><span>Start this many days before the exam (3 to 30)</span><input name="examWindow" type="number" min="3" max="30" value="${c.examWindow || 14}" style="max-width:140px"></label></div>
         <div class="card" style="margin-top:16px"><h3 style="margin-bottom:6px">Study groups</h3><p class="muted small" style="margin-bottom:12px">Every study group has a private chat where members can share pictures. Pictures are removed after 30 days.</p>
           <label class="field"><span>Most students in one study group</span><input name="groupMax" type="number" min="2" max="500" step="1" value="${c.groupMax || 300}" style="max-width:140px"></label></div>
         <div class="card" style="margin-top:16px"><h3 style="margin-bottom:6px">Move-over banner</h3><p class="muted small" style="margin-bottom:12px">The "Exam Warriors is now Altidian" banner with a countdown, a first-time welcome pop-up, and a ribbon on the login page. Turn it off when the move is done.</p>
@@ -605,6 +626,7 @@ function materialDialog(m) {
         <label class="check" style="margin-top:8px"><input type="checkbox" name="appOnly" ${edit && m.appOnly ? raw('checked') : ''}> App only: opens only in the Altidian Android app<small class="muted" style="display:block">Takes effect once you switch on "App only" in Site settings.</small></label>
         <label class="field" style="margin-top:8px"><span>Price in naira</span><input name="price" type="number" inputmode="numeric" min="1" step="1" placeholder="e.g. 500" value="${edit && m.paid ? m.price : ''}"><small>A file on a paid item must be a PDF or an image. Students can only view it, not download it.</small></label></div>
       <div class="row gap wrap-r" style="margin-bottom:16px"><label class="check"><input type="checkbox" name="pinned" ${edit && m.pinned ? raw('checked') : ''}> Pin to top</label><label class="check"><input type="checkbox" name="hidden" ${edit && m.hidden ? raw('checked') : ''}> Hidden from students</label></div>
+      <label class="field" style="margin-bottom:16px"><span>Publish later (optional, Nigeria time)</span><input name="publishAt" type="datetime-local" value="${edit && m.publishAt ? lagosLocal(m.publishAt) : ''}"><small class="muted">Leave empty to publish now. It stays hidden until then, then appears and students are told.</small></label>
       ${edit ? '' : html`<label class="check small" style="margin-bottom:14px"><input type="checkbox" name="notify" checked> Send a notification to the students this is for</label>`}
       <div class="row end gap"><button class="btn ghost" data-close type="button">Cancel</button><button class="btn primary" type="submit">${edit ? 'Save changes' : 'Add material'}</button></div></form>`, { wide: true });
   box.querySelector('form').dataset.id = edit ? m.id : '';
@@ -681,6 +703,7 @@ function quizDialog(qz) {
       <div class="paid-box" style="margin-bottom:16px"><label class="check"><input type="checkbox" name="paid" ${Q.paid ? raw('checked') : ''}> Paid (students must pay to open this)</label>
         <label class="field" style="margin-top:8px"><span>Price in naira</span><input name="price" type="number" inputmode="numeric" min="1" step="1" placeholder="e.g. 500" value="${Q.paid ? Q.price : ''}"></label></div>
       <label class="check" style="margin-bottom:16px"><input type="checkbox" name="hidden" ${Q.hidden ? raw('checked') : ''}> Hidden from students (draft)</label>
+      <label class="field" style="margin-bottom:16px"><span>Publish later (optional, Nigeria time)</span><input name="publishAt" type="datetime-local" value="${Q.publishAt ? lagosLocal(Q.publishAt) : ''}"><small class="muted">Leave empty to publish now. It stays hidden until then, then appears and students are told.</small></label>
       <div id="q-list">${qEditor()}</div>
       <div class="row gap-s wrap-r" style="margin-bottom:18px"><button class="btn ghost small" data-action="qz-addq" type="button">${icon('plus', 15)} Add question</button><button class="btn ghost small" data-action="qz-bulk" type="button">${icon('upload', 15)} Paste many questions</button></div>
       ${qz ? '' : html`<label class="check small" style="margin-bottom:14px"><input type="checkbox" name="notify" checked> Send a notification to students of this course</label>`}
@@ -742,6 +765,8 @@ async function busy(form, work) {
   finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
 }
 const naira = (n) => '₦' + Number(n || 0).toLocaleString('en-NG');
+const lagosLocal = (ms) => (ms ? new Date(ms + 3600000).toISOString().slice(0, 16) : '');
+const whenLabel = (ms) => new Date(ms).toLocaleString('en-NG', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 const val = (f, n) => String(new FormData(f).get(n) || '').trim();
 const chk = (f, n) => !!f.querySelector(`[name=${n}]`)?.checked;
 const byId = (list, id) => (A.cache[list] || []).find((x) => x.id === id);
@@ -784,7 +809,7 @@ const actions = {
   'mat-link': linkHint,
   theme: toggleTheme, reload,
   async logout() { try { await api('POST', '/api/admin/logout'); if (A.me && !A.me.master) await api('POST', '/api/logout'); } catch (e) { /* ignore */ } start(); },
-  'search-students': debounce((el) => { A.search = el.value; const t = document.getElementById('stu-table'); if (t) t.innerHTML = studentTable(A.cache.students || []).s; }, 120),
+  'search-students': debounce((el) => { A.search = el.value; saveFilters(); const t = document.getElementById('stu-table'); if (t) t.innerHTML = studentTable(A.cache.students || []).s; }, 120),
 
   /* reports */
   async 'pay-check'(el) {
@@ -819,7 +844,7 @@ const actions = {
     box.querySelector('form').closeFn = close;
   },
   'tt-kind'(el) { const f = el.closest('form'); const c = el.value === 'class'; f.querySelector('.tt-day').hidden = !c; f.querySelector('.tt-date').hidden = c; },
-  async 'tt-del'(el) { if (!(await sure('Delete this entry?', 'It disappears for the whole class.', 'Delete'))) return; await api('DELETE', '/api/admin/timetable/' + el.dataset.id); toast('Deleted.'); reload(); },
+  async 'tt-del'(el) { if (!(await sure('Delete this entry?', 'It disappears for the whole class. It goes to the recycle bin for 30 days, so you can put it back.', 'Delete'))) return; await api('DELETE', '/api/admin/timetable/' + el.dataset.id); reload(); },
   'stu-rep'(el) {
     const u = (A.cache.students || []).find((x) => x.id === el.dataset.id); if (!u) return;
     const r = u.rep || {};
@@ -856,12 +881,15 @@ const actions = {
   },
 
   /* students */
+  async 'sum-copy'() { const t = A.cache.summary && A.cache.summary.text; if (!t) return; try { await navigator.clipboard.writeText(t); toast('Copied. Paste it in WhatsApp or anywhere.'); } catch (e) { const { box } = dialog(html`<h3>Copy this</h3><textarea rows="9" style="width:100%" readonly>${t}</textarea><div class="row end" style="margin-top:12px"><button class="btn primary" data-close type="button">Close</button></div>`); box.querySelector('textarea').select(); } },
+  async 'trash-restore'(el) { try { await api('POST', `/api/admin/trash/${el.dataset.id}/restore`); toast('Put back.'); } catch (e) { toast(e.message, 'bad'); } reload(); },
+  async 'trash-purge'(el) { if (!(await sure('Delete ' + el.dataset.name + ' for good?', 'It cannot be put back after this.', 'Delete for good'))) return; await api('DELETE', `/api/admin/trash/${el.dataset.id}`); toast('Removed for good.'); reload(); },
   // The "•••" button on a student row: opens a small menu with every action for that student.
   'stu-menu'(el) {
     const was = document.querySelector('.stu-menu'); const same = was && was._for === el; closeStuMenu();
     if (same) return;
     const src = el.parentElement.querySelector('.stu-menu-src'); if (!src) return;
-    const m = document.createElement('div'); m.className = 'stu-menu'; m.setAttribute('role', 'menu'); m._for = el; m.innerHTML = src.innerHTML;
+    const m = document.createElement('div'); m.className = 'stu-menu'; m.setAttribute('role', 'menu'); m._for = el; m._at = Date.now(); m.innerHTML = src.innerHTML;
     document.body.appendChild(m);
     const r = el.getBoundingClientRect(); const h = m.offsetHeight; const w = m.offsetWidth;
     const below = innerHeight - r.bottom, up = r.top > below && below < h + 12;
@@ -911,11 +939,11 @@ const actions = {
   async 'sp-del'(el) { const x = byId('sponsors', el.dataset.id); if (!(await sure('Delete ' + x.name + '?', 'The card and its view and click counts are removed.', 'Delete'))) return; await api('DELETE', '/api/admin/sponsors/' + x.id); toast('Deleted.'); reload(); },
   'mat-edit': (el) => materialDialog(byId('materials', el.dataset.id)),
   async 'mat-pin'(el) { const m = byId('materials', el.dataset.id); await api('PUT', '/api/admin/materials/' + m.id, { ...m, pinned: !m.pinned }); reload(); },
-  async 'mat-hide'(el) { const m = byId('materials', el.dataset.id); await api('PUT', '/api/admin/materials/' + m.id, { ...m, hidden: !m.hidden }); toast(m.hidden ? 'Now visible to students.' : 'Hidden from students.'); reload(); },
+  async 'mat-hide'(el) { const m = byId('materials', el.dataset.id); await api('PUT', '/api/admin/materials/' + m.id, { ...m, hidden: !m.hidden, publishAt: '' }); toast(m.hidden ? 'Now visible to students.' : 'Hidden from students.'); reload(); },
   async 'mat-del'(el) {
     const m = byId('materials', el.dataset.id);
-    if (!(await sure('Delete “' + m.title + '”?', 'The resource and its file will be removed for good. You can hide it instead.', 'Delete'))) return;
-    await api('DELETE', '/api/admin/materials/' + m.id); toast('Deleted.'); reload();
+    if (!(await sure('Delete “' + m.title + '”?', 'It goes to the recycle bin for 30 days, so you can put it back.', 'Delete'))) return;
+    await api('DELETE', '/api/admin/materials/' + m.id); reload();
   },
 
   /* quizzes */
@@ -934,11 +962,11 @@ const actions = {
     document.getElementById('q-list').innerHTML = qEditor().s;
     box.closeFn(); toast(plural(questions.length, 'question') + ' added. Check them, then save.');
   },
-  async 'qz-hide'(el) { const q = byId('quizzes', el.dataset.id); await api('PUT', '/api/admin/quizzes/' + q.id, { ...q, hidden: !q.hidden }); reload(); },
+  async 'qz-hide'(el) { const q = byId('quizzes', el.dataset.id); await api('PUT', '/api/admin/quizzes/' + q.id, { ...q, hidden: !q.hidden, publishAt: '' }); reload(); },
   async 'qz-del'(el) {
     const q = byId('quizzes', el.dataset.id);
-    if (!(await sure('Delete “' + q.title + '”?', 'The quiz will be removed. Student points from it will no longer count. You can hide it instead.', 'Delete'))) return;
-    await api('DELETE', '/api/admin/quizzes/' + q.id); toast('Deleted.'); reload();
+    if (!(await sure('Delete “' + q.title + '”?', 'It goes to the recycle bin for 30 days, so you can put it back. While it is there, points from it do not count.', 'Delete'))) return;
+    await api('DELETE', '/api/admin/quizzes/' + q.id); reload();
   },
 
   /* events */
@@ -946,8 +974,8 @@ const actions = {
   'ev-edit': (el) => eventDialog(byId('events', el.dataset.id)),
   async 'ev-del'(el) {
     const e = byId('events', el.dataset.id);
-    if (!(await sure('Delete “' + e.title + '”?', 'This event will be removed from the site.', 'Delete'))) return;
-    await api('DELETE', '/api/admin/events/' + e.id); toast('Deleted.'); reload();
+    if (!(await sure('Delete “' + e.title + '”?', 'It goes to the recycle bin for 30 days, so you can put it back.', 'Delete'))) return;
+    await api('DELETE', '/api/admin/events/' + e.id); reload();
   },
 
   /* student elections */
@@ -1046,7 +1074,7 @@ const submits = {
   },
   async 'mat-save'(form) {
     await busy(form, async () => {
-      const body = { title: val(form, 'title'), scope: val(form, 'scope'), departmentId: val(form, 'departmentId'), facultyId: val(form, 'facultyId'), course: (val(form, 'course') || '').toUpperCase(), kind: val(form, 'kind'), note: val(form, 'note'), link: val(form, 'link'), paid: chk(form, 'paid'), appOnly: chk(form, 'appOnly'), price: val(form, 'price'), pinned: chk(form, 'pinned'), hidden: chk(form, 'hidden'), notify: chk(form, 'notify'), removeFile: chk(form, 'removeFile') };
+      const body = { title: val(form, 'title'), scope: val(form, 'scope'), departmentId: val(form, 'departmentId'), facultyId: val(form, 'facultyId'), course: (val(form, 'course') || '').toUpperCase(), kind: val(form, 'kind'), note: val(form, 'note'), link: val(form, 'link'), paid: chk(form, 'paid'), appOnly: chk(form, 'appOnly'), price: val(form, 'price'), pinned: chk(form, 'pinned'), hidden: chk(form, 'hidden') || !!val(form, 'publishAt'), publishAt: val(form, 'publishAt'), notify: chk(form, 'notify'), removeFile: chk(form, 'removeFile') };
       const file = form.querySelector('[name=file]').files[0];
       if (file) { if (file.size > 12 * 1024 * 1024) throw new Error('That file is over 12 MB.'); body.file = await readFile(file); }
       const id = form.dataset.id;
@@ -1057,7 +1085,7 @@ const submits = {
   async 'qz-save'(form) {
     syncQ(form);
     await busy(form, async () => {
-      const body = { title: val(form, 'title'), course: val(form, 'course').toUpperCase(), paid: chk(form, 'paid'), price: val(form, 'price'), hidden: chk(form, 'hidden'), notify: chk(form, 'notify'), questions: Q.questions };
+      const body = { title: val(form, 'title'), course: val(form, 'course').toUpperCase(), paid: chk(form, 'paid'), price: val(form, 'price'), hidden: chk(form, 'hidden') || !!val(form, 'publishAt'), publishAt: val(form, 'publishAt'), notify: chk(form, 'notify'), questions: Q.questions };
       const id = form.dataset.id;
       await api(id ? 'PUT' : 'POST', '/api/admin/quizzes' + (id ? '/' + id : ''), body);
       form.closeFn(); toast(id ? 'Quiz saved.' : 'Quiz created.'); reload();
@@ -1122,7 +1150,7 @@ const submits = {
   async 'settings-save'(form) {
     await busy(form, async () => {
       const body = { siteName: val(form, 'siteName'), tagline: val(form, 'tagline'), motto: val(form, 'motto'), heroTitle: val(form, 'heroTitle'), heroText: val(form, 'heroText'), footerText: val(form, 'footerText'),
-        registrationOpen: chk(form, 'registrationOpen'), requireLogin: chk(form, 'requireLogin'), leaderboardEnabled: chk(form, 'leaderboardEnabled'), chatEnabled: chk(form, 'chatEnabled'), dmEnabled: chk(form, 'dmEnabled'), contribEnabled: chk(form, 'contribEnabled'), contribPoints: val(form, 'contribPoints'), maxDevices: val(form, 'maxDevices'), winbackOn: chk(form, 'winbackOn'), winbackDays: val(form, 'winbackDays'), winbackGap: val(form, 'winbackGap'), winbackMax: val(form, 'winbackMax'), winbackHour: val(form, 'winbackHour'), appEnforce: chk(form, 'appEnforce'), appLink: val(form, 'appLink'), groupMax: val(form, 'groupMax'), moveOn: chk(form, 'moveOn'), paystackOn: chk(form, 'paystackOn'), moveCount: chk(form, 'moveCount'), moveEnds: val(form, 'moveEnds'), moveTitle: val(form, 'moveTitle'), moveText: val(form, 'moveText'), payBank: val(form, 'payBank'), payAccountNumber: val(form, 'payAccountNumber'), payAccountName: val(form, 'payAccountName'), payNote: val(form, 'payNote'), passPrice: val(form, 'passPrice'), passMin: val(form, 'passMin'), passEnds: val(form, 'passEnds'),
+        registrationOpen: chk(form, 'registrationOpen'), requireLogin: chk(form, 'requireLogin'), leaderboardEnabled: chk(form, 'leaderboardEnabled'), chatEnabled: chk(form, 'chatEnabled'), dmEnabled: chk(form, 'dmEnabled'), contribEnabled: chk(form, 'contribEnabled'), contribPoints: val(form, 'contribPoints'), maxDevices: val(form, 'maxDevices'), examBoost: chk(form, 'examBoost'), examWindow: val(form, 'examWindow'), winbackOn: chk(form, 'winbackOn'), winbackDays: val(form, 'winbackDays'), winbackGap: val(form, 'winbackGap'), winbackMax: val(form, 'winbackMax'), winbackHour: val(form, 'winbackHour'), appEnforce: chk(form, 'appEnforce'), appLink: val(form, 'appLink'), groupMax: val(form, 'groupMax'), moveOn: chk(form, 'moveOn'), paystackOn: chk(form, 'paystackOn'), moveCount: chk(form, 'moveCount'), moveEnds: val(form, 'moveEnds'), moveTitle: val(form, 'moveTitle'), moveText: val(form, 'moveText'), payBank: val(form, 'payBank'), payAccountNumber: val(form, 'payAccountNumber'), payAccountName: val(form, 'payAccountName'), payNote: val(form, 'payNote'), passPrice: val(form, 'passPrice'), passMin: val(form, 'passMin'), passEnds: val(form, 'passEnds'),
         support1Name: val(form, 'support1Name'), support1Wa: val(form, 'support1Wa'), support2Name: val(form, 'support2Name'), support2Wa: val(form, 'support2Wa'),
         links: { whatsapp: val(form, 'whatsapp'), telegram: val(form, 'telegram'), youtube: val(form, 'youtube'), instagram: val(form, 'instagram'), tiktok: val(form, 'tiktok'), facebook: val(form, 'facebook'), x: val(form, 'x'), website: val(form, 'website'), email: val(form, 'email') } };
       A.config = await api('PUT', '/api/admin/config', body); toast('Settings saved. The site is updated.');
@@ -1150,10 +1178,10 @@ Object.assign(actions, {
   'place-fac': (el) => placeChange(fakeS(), el),
   'place-dep': (el) => placeChange(fakeS(), el),
   'mat-scope': (el) => { const f = el.closest('form'); f.querySelectorAll('[data-sc]').forEach((n) => { n.hidden = n.dataset.sc !== el.value; }); },
-  'stu-dept': (el) => { A.dept = el.value; const t = document.getElementById('stu-table'); if (t) t.innerHTML = studentTable(A.cache.students || []).s; },
-  'stu-level': (el) => { A.level = el.value; const t = document.getElementById('stu-table'); if (t) t.innerHTML = studentTable(A.cache.students || []).s; },
-  'crs-dept': (el) => { A.cdept = el.value; document.getElementById('crs-table').innerHTML = courseTable(A.acad).s; },
-  'crs-level': (el) => { A.clevel = el.value; document.getElementById('crs-table').innerHTML = courseTable(A.acad).s; },
+  'stu-dept': (el) => { A.dept = el.value; saveFilters(); const t = document.getElementById('stu-table'); if (t) t.innerHTML = studentTable(A.cache.students || []).s; },
+  'stu-level': (el) => { A.level = el.value; saveFilters(); const t = document.getElementById('stu-table'); if (t) t.innerHTML = studentTable(A.cache.students || []).s; },
+  'crs-dept': (el) => { A.cdept = el.value; saveFilters(); document.getElementById('crs-table').innerHTML = courseTable(A.acad).s; },
+  'crs-level': (el) => { A.clevel = el.value; saveFilters(); document.getElementById('crs-table').innerHTML = courseTable(A.acad).s; },
 
   'fac-new': () => simpleDialog('Add faculty', html`<label class="field"><span>Faculty name</span><input name="name" maxlength="90" required autofocus placeholder="e.g. Basic Medical Sciences"></label>`, 'fac-save'),
   'fac-edit'(el) { const f = acadByCache('faculties', el.dataset.id); simpleDialog('Edit faculty', html`<label class="field"><span>Faculty name</span><input name="name" maxlength="90" required autofocus value="${f.name}"></label>`, 'fac-save', f.id); },
@@ -1240,7 +1268,7 @@ document.addEventListener('change', async (ev) => {
 function closeStuMenu() { const m = document.querySelector('.stu-menu'); if (m) { if (m._for) m._for.removeAttribute('aria-expanded'); m.remove(); } }
 document.addEventListener('click', (ev) => { const m = document.querySelector('.stu-menu'); if (!m) return; if (ev.target.closest('[data-action="stu-menu"]')) return; closeStuMenu(); }, true);
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeStuMenu(); });
-window.addEventListener('scroll', closeStuMenu, true); window.addEventListener('resize', closeStuMenu); window.addEventListener('hashchange', closeStuMenu);
+window.addEventListener('scroll', (ev) => { const m = document.querySelector('.stu-menu'); if (!m || (m._at && Date.now() - m._at < 400) || (ev.target.closest && ev.target.closest('.stu-menu'))) return; closeStuMenu(); }, true); window.addEventListener('resize', closeStuMenu); window.addEventListener('hashchange', closeStuMenu);
 document.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-action]'); if (!el || !actions[el.dataset.action]) return;
   try { await actions[el.dataset.action](el, ev); } catch (e) { if (e instanceof ApiError && e.status === 401) return start(); toast(e.message, 'bad'); }
@@ -1251,6 +1279,7 @@ document.addEventListener('submit', (ev) => {
 });
 document.addEventListener('input', (ev) => { const el = ev.target.closest('[data-input]'); if (el && actions[el.dataset.input]) actions[el.dataset.input](el, ev); });
 window.addEventListener('hashchange', () => { if (A.me && A.me.admin) route(); });
+initTools({ A, isMaster, canDo, renderView: () => route() });
 
 async function start() {
   try { A.me = await api('GET', '/api/admin/me'); } catch (e) { root.textContent = e.message; return; }
