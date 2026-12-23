@@ -10,7 +10,7 @@ const MOVE_OK = 10; // pixels a finger may wander and still count as a hold
 const KIND_OF = [[/^stu-/, 'students'], [/^mat-/, 'materials'], [/^qz-/, 'quizzes'], [/^ev-/, 'events'], [/^tt-/, 'timetable'], [/^rp-/, 'reports'], [/^board-/, 'board'], [/^sched-/, 'schedule']];
 const WORD = { students: ['student', 'students'], materials: ['resource', 'resources'], quizzes: ['quiz', 'quizzes'], events: ['event', 'events'], timetable: ['timetable entry', 'timetable entries'], reports: ['report', 'reports'], board: ['leaderboard entry', 'leaderboard entries'], schedule: ['scheduled post', 'scheduled posts'] };
 const PERM = { students: 'students', materials: 'content', quizzes: 'content', events: 'notices', timetable: 'notices', reports: 'moderation', board: 'moderation', schedule: 'notices' };
-const CONTENT_OPS = [['hide', 'Hide from students'], ['show', 'Show to students'], ['course', 'Move to another course…'], ['paid', 'Mark as paid…', { master: true }], ['free', 'Mark as free', { master: true }], ['delete', 'Delete', { danger: true }]];
+const CONTENT_OPS = [['hide', 'Hide from students'], ['show', 'Show to students'], ['courses', 'Set courses…'], ['paid', 'Mark as paid…', { master: true }], ['free', 'Mark as free', { master: true }], ['delete', 'Delete', { danger: true }]];
 const OPS = {
   students: [['disable', 'Disable accounts'], ['enable', 'Enable accounts'], ['mute', 'Mute in chat', { perm: 'moderation' }], ['unmute', 'Unmute in chat', { perm: 'moderation' }], ['delete', 'Delete accounts', { master: true, danger: true }]],
   materials: CONTENT_OPS, quizzes: CONTENT_OPS,
@@ -130,7 +130,7 @@ async function runOp(op) {
   const rows = ids.map((id) => sel.table.querySelector(`tr[data-sel-id="${id}"]`)).filter(Boolean);
   const names = rows.slice(0, 5).map((r) => rowName(r)).join(', ') + (ids.length > 5 ? ' and ' + (ids.length - 5) + ' more' : '') + '.';
   let value = '';
-  if (op === 'course') { value = await pickCourse(); if (!value) return; }
+  if (op === 'courses') { value = await pickCourses(); if (!value) return; }
   if (op === 'paid') { value = await askPrice(); if (!value) return; }
   const danger = op === 'delete' || op === 'disable';
   const typed = op === 'delete' && (kind === 'students' || ids.length > 10) ? 'DELETE' : undefined;
@@ -147,13 +147,21 @@ async function runOp(op) {
   if (r.trash.length) undoToast(`Deleted ${r.trash.length} ${plural(kind, r.trash.length)}.`, r.trash);
   ctx.renderView();
 }
-function pickCourse() {
+function pickCourses() {
   return new Promise((resolve) => {
     let done = false;
-    const opts = (ctx.A.acad.courses || []).map((c) => `<option value="${c.code}">${c.code}${c.name ? ' · ' + c.name : ''}</option>`).join('');
-    const { box, close } = dialog(html`<h3>Move to which course?</h3><label class="field"><span>Course</span><select data-course><option value="">Choose a course</option>${raw(opts)}</select></label>
-      <div class="row end gap"><button class="btn ghost" data-close type="button">Cancel</button><button class="btn primary" data-go type="button">Move</button></div>`, { onClose: () => { if (!done) resolve(''); } });
-    box.querySelector('[data-go]').onclick = () => { const v = box.querySelector('[data-course]').value; if (!v) return toast('Choose a course first.', 'bad'); done = true; close(); resolve(v); };
+    const { box, close } = dialog(html`<h3>Set courses</h3><p class="muted small">One item can serve many courses. Choose what to do with the ticked ones.</p>
+      <div class="msg alert bad" hidden role="alert"></div>
+      <div class="field"><label class="check small"><input type="radio" name="mode" value="add" checked> Add these courses to each item</label>
+        <label class="check small"><input type="radio" name="mode" value="remove"> Remove these courses from each item</label>
+        <label class="check small"><input type="radio" name="mode" value="set"> Replace each item's courses with these</label></div>
+      <div>${ctx.coursePicker([])}</div>
+      <div class="row end gap" style="margin-top:12px"><button class="btn ghost" data-close type="button">Cancel</button><button class="btn primary" data-go type="button">Continue</button></div>`, { onClose: () => { if (!done) resolve(null); } });
+    ctx.wirePicker(box);
+    box.querySelector('[data-go]').onclick = () => {
+      const codes = ctx.pickedCodes(box); if (!codes.length) return toast('Tick at least one course.', 'bad');
+      done = true; const mode = box.querySelector('input[name=mode]:checked').value; close(); resolve({ mode, codes });
+    };
   });
 }
 function askPrice() {

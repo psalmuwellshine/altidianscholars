@@ -97,7 +97,7 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
     const useStats = await store.list('stats'); // the same attempts number as the Analytics page: quizzes that still exist and are showing
     const attempts = quizzes.filter((q) => !q.hidden).reduce((a, q) => a + ((useStats.find((x) => x.id === 'quiz:' + q.id) || {}).attempts || 0), 0);
     const today = new Date(now + 3600000).toISOString().slice(0, 10);
-    const top = quizzes.map((q) => ({ id: q.id, title: q.title, course: q.course, ...stats[q.id] })).sort((a, b) => b.attempts - a.attempts).slice(0, 5);
+    const top = quizzes.map((q) => ({ id: q.id, title: q.title, course: D.codesOf(q).join(' / '), ...stats[q.id] })).sort((a, b) => b.attempts - a.attempts).slice(0, 5);
     const newest = users.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 6).map((u) => ({ id: u.id, username: u.username, createdAt: u.createdAt || null }));
     send(res, 200, {
       totals: {
@@ -123,7 +123,7 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
     for (const sc of scores) for (const h of D.historyOf(sc)) {
       if ((h.at || 0) > from) { attempts++; who.add(sc.id); byQuiz.set(h.q, (byQuiz.get(h.q) || 0) + 1); } else if ((h.at || 0) > prev) before++;
     }
-    const title = new Map(quizzes.map((q) => [q.id, q.title + ' (' + q.course + ')']));
+    const title = new Map(quizzes.map((q) => [q.id, q.title + ' (' + D.codesOf(q).join('/') + ')']));
     const top = [...byQuiz.entries()].filter(([id]) => title.has(id)).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, n]) => ({ title: title.get(id), attempts: n }));
     const newMat = materials.filter((m) => (m.addedAt || 0) > from && !m.hidden).length; const newQz = quizzes.filter((q) => (q.addedAt || 0) > from && !q.hidden).length;
     const openReports = reports.filter((r) => !r.resolved && r.status !== 'resolved').length;
@@ -377,8 +377,9 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
     if (!cur) throw new HttpError(404, 'Course not found.');
     const c = await readCourse(ctx.body, cur);
     if (c.code !== cur.code) { // keep materials and quizzes attached when the code changes
-      for (const m of await store.list('materials')) if (m.course === cur.code) { m.course = c.code; await store.put('materials', m); }
-      for (const q of await store.list('quizzes')) if (q.course === cur.code) { q.course = c.code; await store.put('quizzes', q); }
+      const swap = (x) => { x.courses = D.codesOf(x).map((k) => (k === cur.code ? c.code : k)); x.course = x.courses[0]; };
+      for (const m of await store.list('materials')) if (D.hasCode(m, cur.code)) { swap(m); await store.put('materials', m); }
+      for (const q of await store.list('quizzes')) if (D.hasCode(q, cur.code)) { swap(q); await store.put('quizzes', q); }
     }
     await store.put('courses', c);
     send(res, 200, { ok: true });
@@ -386,7 +387,7 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
   route('DELETE', '/api/admin/courses/:id', { admin: 'academics' }, async (req, res, ctx) => {
     const c = await store.get('courses', ctx.params[0]);
     if (!c) return send(res, 200, { ok: true });
-    const used = (await store.list('materials')).some((m) => m.course === c.code) || (await store.list('quizzes')).some((q) => q.course === c.code);
+    const used = (await store.list('materials')).some((m) => D.hasCode(m, c.code)) || (await store.list('quizzes')).some((q) => D.hasCode(q, c.code));
     if (used) throw new HttpError(400, 'Resources or quizzes still use ' + c.code + '. Delete or move them first.');
     await store.del('courses', c.id);
     send(res, 200, { ok: true });
@@ -394,6 +395,19 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
   const requireCourse = async (code) => {
     if (!(await store.list('courses')).some((c) => c.code === code)) throw new HttpError(400, 'Pick a course from the list. New courses are added under Academics.');
   };
+
+  // Course codes for one item: `courses` (a list) or the old single `course`. First one is the main code. Up to 8.
+  function readCodes(b) {
+    const raw = Array.isArray(b.courses) ? b.courses : String(b.courses || b.course || '').split(/[,\s]+/);
+    const list = [...new Set(raw.map((c) => clean(c, 10).toUpperCase()).filter(Boolean))];
+    if (!list.length) throw new HttpError(400, 'Pick at least one course.');
+    if (list.length > 8) throw new HttpError(400, 'One item can serve at most 8 courses.');
+    for (const c of list) if (!okCourse(c)) throw new HttpError(400, 'Course code must be 2 to 10 letters or digits, like MBH222.');
+    return list;
+  }
+  const requireCourses = async (codes) => { for (const c of codes) await requireCourse(c); };
+  const sameCodes = (a, b) => a.length === b.length && a.every((c, i) => c === b[i]);
+  const notifyCourses = (codes, type, noun, title) => { codes.forEach((c) => notifyCourse(c, type, 'New ' + c + ' ' + noun, title)); };
 
   // Tell the students a course is meant for (department and level) that something new is up.
   async function notifyCourse(code, type, title, body) {
@@ -418,12 +432,12 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
   async function readMaterial(b, existing) {
     const title = clean(b.title, 120);
     const scope = SCOPES.includes(b.scope) ? b.scope : 'course';
-    const course = scope === 'course' ? clean(b.course, 10).toUpperCase() : '';
+    const codes = scope === 'course' ? readCodes(b) : [];
+    const course = codes[0] || '';
     const kind = KINDS.includes(b.kind) ? b.kind : 'other';
     const note = clean(b.note, 8000);
     const link = clean(b.link, 500);
     if (!title) throw new HttpError(400, 'Add a title.');
-    if (scope === 'course' && !okCourse(course)) throw new HttpError(400, 'Course code must be 2 to 10 letters or digits, like MBH222.');
     let departmentId = ''; let facultyId = '';
     if (scope === 'department') {
       const d = await store.get('departments', clean(b.departmentId, 40));
@@ -437,6 +451,7 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
     if (link && !isHttp(link)) throw new HttpError(400, 'The link must start with http:// or https://.');
     const doc = { id: existing ? existing.id : newId(), title, course, kind, addedAt: existing ? existing.addedAt : Date.now(), pinned: bool(b.pinned), hidden: bool(b.hidden) };
     readPublishAt(b, doc);
+    if (codes.length) doc.courses = codes;
     if (scope !== 'course') { doc.scope = scope; if (departmentId) doc.departmentId = departmentId; if (facultyId) doc.facultyId = facultyId; }
     if (existing) ['by', 'byName', 'status', 'approvedAt', 'reason'].forEach((k) => { if (existing[k] !== undefined) doc[k] = existing[k]; });
     if (scope === 'course') { readPaid(b, doc); if (doc.paid && bool(b.appOnly)) doc.appOnly = true; } // campus documents are always free
@@ -472,11 +487,11 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
   route('POST', '/api/admin/materials', { admin: 'content' }, async (req, res, ctx) => {
     lockMoney(req, ctx.body, null);
     const r = await readMaterial(ctx.body, null);
-    if (!r.doc.scope) await requireCourse(r.doc.course);
+    if (!r.doc.scope) await requireCourses(D.codesOf(r.doc));
     await saveMaterial(r);
     if (!r.doc.hidden && ctx.body.notify !== false) {
       if (r.doc.scope) notifyCampus(r.doc, 'New campus document', r.doc.title);
-      else notifyCourse(r.doc.course, 'materials', 'New ' + r.doc.course+ ' resource', r.doc.title);
+      else notifyCourses(D.codesOf(r.doc), 'materials', 'resource', r.doc.title);
     }
     send(res, 200, { ok: true, id: r.doc.id });
   });
@@ -485,7 +500,7 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
     if (!m) throw new HttpError(404, 'Resource not found.');
     lockMoney(req, ctx.body, m);
     const r = await readMaterial(ctx.body, m);
-    if (!r.doc.scope && r.doc.course !== m.course) await requireCourse(r.doc.course);
+    if (!r.doc.scope && !sameCodes(D.codesOf(r.doc), D.codesOf(m))) await requireCourses(D.codesOf(r.doc));
     await saveMaterial(r);
     send(res, 200, { ok: true });
   });
@@ -600,9 +615,8 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
   /* ---------- quizzes ---------- */
   function readQuiz(b, existing) {
     const title = clean(b.title, 120);
-    const course = clean(b.course, 10).toUpperCase();
+    const codes = readCodes(b); const course = codes[0];
     if (!title) throw new HttpError(400, 'Add a quiz title.');
-    if (!okCourse(course)) throw new HttpError(400, 'Course code must be 2 to 10 letters or digits, like MBH222.');
     if (!Array.isArray(b.questions) || b.questions.length < 1 || b.questions.length > 150) throw new HttpError(400, 'A quiz needs 1 to 150 questions.');
     const questions = b.questions.map((q0, i) => {
       const q = q0 || {};
@@ -615,7 +629,7 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
       const e = clean(q.e, 800); if (e) item.e = e;
       return item;
     });
-    return readPaid(b, readPublishAt(b, { id: existing ? existing.id : newId(), title, course, questions, addedAt: existing ? existing.addedAt : Date.now(), hidden: bool(b.hidden) }));
+    return readPaid(b, readPublishAt(b, { id: existing ? existing.id : newId(), title, course, courses: codes, questions, addedAt: existing ? existing.addedAt : Date.now(), hidden: bool(b.hidden) }));
   }
   // Scheduled posting: a hidden item with a future publishAt is shown (and announced) by the timer when the time comes.
   function readPublishAt(b, doc) {
@@ -633,7 +647,7 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
         if (!d.publishAt || d.publishAt > now) continue;
         delete d.publishAt; d.hidden = false; d.addedAt = now; await store.put(col, d);
         if (d.scope) notifyCampus(d, 'New campus document', d.title);
-        else notifyCourse(d.course, 'materials', 'New ' + d.course + (col === 'quizzes' ? ' quiz' : ' resource'), d.title);
+        else notifyCourses(D.codesOf(d), 'materials', col === 'quizzes' ? 'quiz' : 'resource', d.title);
       }
     }
   }
@@ -647,9 +661,9 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
   route('POST', '/api/admin/quizzes', { admin: 'content' }, async (req, res, ctx) => {
     lockMoney(req, ctx.body, null);
     const doc = readQuiz(ctx.body, null);
-    await requireCourse(doc.course);
+    await requireCourses(D.codesOf(doc));
     await store.put('quizzes', doc);
-    if (!doc.hidden && ctx.body.notify !== false) notifyCourse(doc.course, 'materials', 'New ' + doc.course + ' quiz', doc.title);
+    if (!doc.hidden && ctx.body.notify !== false) notifyCourses(D.codesOf(doc), 'materials', 'quiz', doc.title);
     send(res, 200, { ok: true, id: doc.id, count: doc.questions.length });
   });
   route('PUT', '/api/admin/quizzes/:id', { admin: 'content' }, async (req, res, ctx) => {
@@ -657,7 +671,7 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
     if (!q) throw new HttpError(404, 'Quiz not found.');
     lockMoney(req, ctx.body, q);
     const doc = readQuiz(ctx.body, q);
-    if (doc.course !== q.course) await requireCourse(doc.course);
+    if (!sameCodes(D.codesOf(doc), D.codesOf(q))) await requireCourses(D.codesOf(doc));
     await store.put('quizzes', doc);
     send(res, 200, { ok: true });
   });
@@ -859,7 +873,7 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
         Object.keys(s.best || {}).forEach((qid) => {
           const q = quizzes.find((x) => x.id === qid); if (!q) return;
           const b = s.best[qid];
-          rows.push([name.get(s.id) || s.nick || 'Guest', q.title, q.course, b.correct, b.total, b.total ? Math.round((b.correct / b.total) * 100) : 0]);
+          rows.push([name.get(s.id) || s.nick || 'Guest', q.title, D.codesOf(q).join(' / '), b.correct, b.total, b.total ? Math.round((b.correct / b.total) * 100) : 0]);
         });
       });
     } else throw new HttpError(404, 'Unknown export.');
