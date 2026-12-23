@@ -1,6 +1,6 @@
 {
   "name": "altidian",
-  "version": "2.6.2",
+  "version": "2.6.3",
   "private": true,
   "description": "Altidian: study library, quizzes, leaderboard and student profiles by faculty, department and level",
   "main": "server.js",
