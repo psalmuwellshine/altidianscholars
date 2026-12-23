@@ -84,7 +84,10 @@ body.sel-on { padding-bottom: 84px; }
 .cpick { display: block; margin-bottom: 14px; }
 .cpick .lbl { display: block; font-weight: 600; margin-bottom: 6px; }
 .cpick-q { width: 100%; margin-bottom: 8px; }
-.cpick-list { max-height: 30vh; overflow: auto; border: 1px solid var(--line, #d9e2f2); border-radius: 12px; padding: 8px 10px; display: grid; gap: 6px; background: var(--card, #fff); }
+.cpick-list { max-height: 30vh; overflow: auto; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; display: grid; gap: 6px; background: var(--surface); }
 .cpick-list label[hidden] { display: none; }
 .cpick-list .check { align-items: flex-start; }
 .cpick-n { margin-top: 6px; }
+
+/* A dialog opened from Select mode must not sit under the bulk bar */
+body:has(.modal-back) .bulk-bar { display: none; }
