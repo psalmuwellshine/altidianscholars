@@ -185,13 +185,16 @@ const views = {
     await loadAcad(); const ac = A.acad; A.cache.acad = ac;
     const deps = (c) => (c.departmentIds.length ? c.departmentIds.map(dName).join(', ') : 'All departments');
     return html`${head('Academics', 'Faculties, departments or programmes, and the courses taught at each level.', html`<button class="btn ghost" data-action="fac-new" type="button">${icon('plus', 16)} Faculty</button><button class="btn ghost" data-action="dep-new" type="button" ${ac.faculties.length ? '' : raw('disabled')}>${icon('plus', 16)} Department</button><button class="btn ghost" data-action="dep-import" type="button">${icon('upload', 16)} Departments from a list</button><button class="btn ghost" data-action="crs-import" type="button">${icon('upload', 16)} Courses from a form</button><button class="btn primary" data-action="crs-new" type="button">${icon('plus', 16)} Course</button>`)}
+      <div class="card" style="max-width:760px;margin-bottom:18px"><h3 style="margin-bottom:4px">Current semester</h3><p class="muted small" style="margin-bottom:12px">Pick the semester the university calendar is on. The question of the day and the come-back reminders then use only that semester’s courses. Courses with no semester set count in both. Change this when the new semester begins.</p>
+        <label class="field" style="margin:0"><span>The calendar is now on</span><select data-change="sem-set" aria-label="Current semester"><option value="0" ${!A.acad.currentSemester ? raw('selected') : ''}>Not set (every course counts)</option><option value="1" ${A.acad.currentSemester === 1 ? raw('selected') : ''}>First semester</option><option value="2" ${A.acad.currentSemester === 2 ? raw('selected') : ''}>Second semester</option></select></label></div>
       <section><h3 style="margin-bottom:10px">Faculties</h3>${ac.faculties.length ? html`<div class="tbl-wrap"><table><thead><tr><th>Faculty</th><th class="num">Departments</th><th class="num">Students</th><th></th></tr></thead><tbody>${ac.faculties.map((f) => html`<tr><td><b>${f.name}</b></td><td class="num">${f.departments}</td><td class="num">${f.students}</td>
         <td><div class="actions"><button class="btn ghost small icon" data-action="fac-edit" data-id="${f.id}" type="button" aria-label="Edit ${f.name}">${icon('edit', 16)}</button><button class="btn ghost small icon" data-action="fac-del" data-id="${f.id}" type="button" aria-label="Delete ${f.name}">${icon('trash', 16)}</button></div></td></tr>`)}</tbody></table></div>` : empty('shield', 'No faculties yet', 'Add a faculty first, then its departments.')}</section>
       <section class="sec"><h3 style="margin-bottom:10px">Departments and programmes</h3>${ac.departments.length ? html`<div class="tbl-wrap"><table><thead><tr><th>Department</th><th>Faculty</th><th class="num">Levels</th><th class="num">Courses</th><th class="num">Students</th><th></th></tr></thead><tbody>${ac.departments.map((d) => html`<tr><td><b>${d.name}</b></td><td>${fName(d.facultyId)}</td><td class="num">100 to ${d.maxLevel}</td><td class="num">${d.courses}</td><td class="num">${d.students}</td>
         <td><div class="actions"><button class="btn ghost small icon" data-action="dep-edit" data-id="${d.id}" type="button" aria-label="Edit ${d.name}">${icon('edit', 16)}</button><button class="btn ghost small icon" data-action="dep-del" data-id="${d.id}" type="button" aria-label="Delete ${d.name}">${icon('trash', 16)}</button></div></td></tr>`)}</tbody></table></div>` : empty('users', 'No departments yet', 'Add the departments or programmes students can pick.')}</section>
       <section class="sec"><div class="toolbar"><h3 style="margin-right:auto">Courses</h3>
         <select data-change="crs-dept" style="width:auto;max-width:240px" aria-label="Department"><option value="">All departments</option>${ac.departments.map((d) => html`<option value="${d.id}" ${A.cdept === d.id ? raw('selected') : ''}>${d.name}</option>`)}</select>
-        <select data-change="crs-level" style="width:auto" aria-label="Level"><option value="">All levels</option>${[100, 200, 300, 400, 500, 600].map((l) => html`<option value="${l}" ${String(A.clevel) === String(l) ? raw('selected') : ''}>${l} level</option>`)}</select></div>
+        <select data-change="crs-level" style="width:auto" aria-label="Level"><option value="">All levels</option>${[100, 200, 300, 400, 500, 600].map((l) => html`<option value="${l}" ${String(A.clevel) === String(l) ? raw('selected') : ''}>${l} level</option>`)}</select>
+        <select id="crs-bulk-sem" style="width:auto" aria-label="Semester for the courses shown"><option value="">Set semester for the courses shown…</option><option value="1">First semester</option><option value="2">Second semester</option><option value="0">Both (clear)</option></select><button class="btn ghost small" data-action="crs-bulk-sem" type="button">Apply</button></div>
         <div id="crs-table">${courseTable(ac, deps)}</div></section>`;
   },
 
@@ -559,11 +562,13 @@ const views = {
   },
 };
 
+// The courses that match the department and level filters on the Academics page.
+const shownCourses = (ac) => ac.courses.filter((c) => (!A.clevel || String(c.level) === String(A.clevel)) && (!A.cdept || !c.departmentIds.length || c.departmentIds.includes(A.cdept)));
 function courseTable(ac, deps) {
-  const rows = ac.courses.filter((c) => (!A.clevel || String(c.level) === String(A.clevel)) && (!A.cdept || !c.departmentIds.length || c.departmentIds.includes(A.cdept)));
+  const rows = shownCourses(ac); const now = Number(A.acad.currentSemester) || 0;
   if (!rows.length) return empty('book', 'No courses here', 'Add a course, or change the filters.');
   deps = deps || ((c) => (c.departmentIds.length ? c.departmentIds.map(dName).join(', ') : 'All departments'));
-  return html`<div class="tbl-wrap"><table><thead><tr><th>Code</th><th>Title</th><th class="num">Level</th><th>Taught to</th><th></th></tr></thead><tbody>${rows.map((c) => html`<tr><td><span class="chip">${c.code}</span></td><td>${c.name || '—'}</td><td class="num">${c.level}</td><td>${deps(c)}</td>
+  return html`<div class="tbl-wrap"><table><thead><tr><th>Code</th><th>Title</th><th class="num">Level</th><th>Semester</th><th>Taught to</th><th></th></tr></thead><tbody>${rows.map((c) => html`<tr><td><span class="chip">${c.code}</span></td><td>${c.name || '—'}</td><td class="num">${c.level}</td><td>${c.semester ? (c.semester === 1 ? 'First' : 'Second') : html`<span class="muted">Both</span>`}${now && c.semester && c.semester !== now ? html` <span class="chip" title="Not this semester, so it is left out of the question of the day">off for now</span>` : ''}</td><td>${deps(c)}</td>
     <td><div class="actions"><button class="btn ghost small icon" data-action="crs-edit" data-id="${c.id}" type="button" aria-label="Edit ${c.code}">${icon('edit', 16)}</button><button class="btn ghost small icon" data-action="crs-del" data-id="${c.id}" type="button" aria-label="Delete ${c.code}">${icon('trash', 16)}</button></div></td></tr>`)}</tbody></table></div>`;
 }
 function studentTable(list) {
@@ -1204,6 +1209,10 @@ Object.assign(actions, {
   'mat-scope': (el) => { const f = el.closest('form'); f.querySelectorAll('[data-sc]').forEach((n) => { n.hidden = n.dataset.sc !== el.value; }); },
   'stu-dept': (el) => { A.dept = el.value; saveFilters(); const t = document.getElementById('stu-table'); if (t) t.innerHTML = studentTable(A.cache.students || []).s; },
   'stu-level': (el) => { A.level = el.value; saveFilters(); const t = document.getElementById('stu-table'); if (t) t.innerHTML = studentTable(A.cache.students || []).s; },
+  'sem-set': async (el) => {
+    try { const r = await api('PUT', '/api/admin/semester', { currentSemester: Number(el.value) }); A.acad.currentSemester = r.currentSemester; toast(r.currentSemester ? 'Saved. The ' + (r.currentSemester === 1 ? 'first' : 'second') + ' semester is now current.' : 'Saved. Every course counts.'); document.getElementById('crs-table').innerHTML = courseTable(A.acad).s; }
+    catch (e) { toast(e.message || 'Could not save.', 'bad'); }
+  },
   'crs-dept': (el) => { A.cdept = el.value; saveFilters(); document.getElementById('crs-table').innerHTML = courseTable(A.acad).s; },
   'crs-level': (el) => { A.clevel = el.value; saveFilters(); document.getElementById('crs-table').innerHTML = courseTable(A.acad).s; },
 
@@ -1218,6 +1227,13 @@ Object.assign(actions, {
   'crs-new': () => crsDialog(null),
   'crs-edit': (el) => crsDialog(acadByCache('courses', el.dataset.id)),
   async 'crs-del'(el) { const c = acadByCache('courses', el.dataset.id); if (!(await sure('Delete ' + c.code + '?', 'Only possible when no materials or quizzes use it.', 'Delete'))) return; await api('DELETE', '/api/admin/courses/' + c.id); toast('Deleted.'); acadReload(); },
+  async 'crs-bulk-sem'() {
+    const v = document.getElementById('crs-bulk-sem').value; if (v === '') return toast('Choose a semester first.', 'bad');
+    const list = shownCourses(A.acad); if (!list.length) return toast('There are no courses shown.', 'bad');
+    const word = v === '1' ? 'the first semester' : v === '2' ? 'the second semester' : 'both semesters';
+    if (!(await sure('Set ' + list.length + ' course' + (list.length === 1 ? '' : 's') + ' to ' + word + '?', 'Only the courses shown now are changed. Use the department and level filters to pick which ones.', 'Apply'))) return;
+    await api('POST', '/api/admin/courses/semester', { ids: list.map((c) => c.id), semester: Number(v) }); toast('Saved.'); acadReload();
+  },
   'crs-all'(el) { el.closest('form').querySelectorAll('[name=departmentIds]').forEach((c) => { c.disabled = el.checked; if (el.checked) c.checked = false; }); },
 
   'stu-edit'(el) {
@@ -1253,6 +1269,7 @@ function crsDialog(c) {
   simpleDialog(c ? 'Edit course' : 'Add course', html`<div class="grid2"><label class="field"><span>Course code</span><input name="code" maxlength="10" required value="${c ? c.code : ''}" placeholder="MBH222" style="text-transform:uppercase" autofocus></label>
     <label class="field"><span>Level</span><select name="level">${lvlOpts(c ? c.level : 200)}</select></label></div>
     <label class="field"><span>Course title</span><input name="name" maxlength="90" value="${c ? c.name : ''}"></label>
+    <label class="field"><span>Semester</span><select name="semester"><option value="">Both semesters</option><option value="1" ${c && c.semester === 1 ? raw('selected') : ''}>First semester</option><option value="2" ${c && c.semester === 2 ? raw('selected') : ''}>Second semester</option></select></label>
     <fieldset class="field" style="border:0;padding:0;margin:0 0 16px"><legend style="font-weight:700;font-size:14.5px;margin-bottom:6px">Taught to</legend>
       <label class="check" style="margin-bottom:8px"><input type="checkbox" name="all" data-change="crs-all" ${all ? raw('checked') : ''}> All departments (for example GST courses)</label>
       ${A.acad.departments.map((d) => html`<label class="check small" style="margin:4px 0 4px 6px"><input type="checkbox" name="departmentIds" value="${d.id}" ${!all && c.departmentIds.includes(d.id) ? raw('checked') : ''} ${all ? raw('disabled') : ''}> ${d.name} <span class="muted">· ${fName(d.facultyId)}</span></label>`)}</fieldset>`, 'crs-save', c && c.id);
@@ -1265,7 +1282,7 @@ Object.assign(submits, {
     await busy(form, async () => {
       const id = form.dataset.id; const all = chk(form, 'all');
       const departmentIds = all ? [] : [...form.querySelectorAll('[name=departmentIds]:checked')].map((x) => x.value);
-      await api(id ? 'PUT' : 'POST', '/api/admin/courses' + (id ? '/' + id : ''), { code: val(form, 'code').toUpperCase(), name: val(form, 'name'), level: Number(val(form, 'level')), departmentIds });
+      await api(id ? 'PUT' : 'POST', '/api/admin/courses' + (id ? '/' + id : ''), { code: val(form, 'code').toUpperCase(), name: val(form, 'name'), level: Number(val(form, 'level')), semester: val(form, 'semester'), departmentIds });
       form.closeFn(); toast('Saved.'); acadReload();
     });
   },

@@ -188,8 +188,9 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
 
   /* ================= question of the day ================= */
   async function todaysQuestion(user) {
-    const [quizzes, acad] = await Promise.all([store.list('quizzes'), Ac.loadAcademics(store)]);
-    const codes = new Set(acad.courses.filter((c) => Ac.courseApplies(c, user)).map((c) => c.code));
+    const [quizzes, acad, cfg] = await Promise.all([store.list('quizzes'), Ac.loadAcademics(store), D.loadConfig(store)]);
+    // Only courses of the semester the admin has set as current (courses with no semester count in both).
+    const codes = new Set(acad.courses.filter((c) => Ac.courseApplies(c, user) && Ac.courseActive(c, cfg.currentSemester)).map((c) => c.code));
     let pool = quizzes.filter((q) => !q.hidden && q.questions.length && D.hasAccess(user, q));
     // Only the student's own class. No question is better than one from another department.
     pool = pool.filter((q) => D.hasAnyCode(q, codes));
@@ -202,7 +203,9 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
   }
   const liveStreak = (q, date) => (q && (q.date === date || q.date === D.lagosDate(Date.now() - DAY)) ? q.streak || 0 : 0);
   route('GET', '/api/qotd', {}, async (req, res) => {
-    const u = await need(req); const t = await todaysQuestion(u); const acad0 = (await Ac.loadAcademics(store)).courses;
+    const u = await need(req); const t = await todaysQuestion(u); const cfg0 = await D.loadConfig(store);
+    // Name a shared quiz by one of this semester's course codes.
+    const acad0 = (await Ac.loadAcademics(store)).courses.filter((c) => Ac.courseActive(c, cfg0.currentSemester));
     const rec = await store.get('scores', u.id); const q = rec && rec.qotd;
     if (!t) return send(res, 200, { none: true, streak: liveStreak(q, D.lagosDate()), best: (q && q.best) || 0 });
     const x = t.quiz.questions[t.i];

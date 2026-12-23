@@ -253,6 +253,7 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
       faculties: acad.faculties.map((f) => Object.assign({}, f, { students: count('facultyId', f.id), departments: acad.departments.filter((d) => d.facultyId === f.id).length })),
       departments: acad.departments.map((d) => Object.assign({}, d, { students: count('departmentId', d.id), courses: acad.courses.filter((c) => (c.departmentIds || []).includes(d.id)).length })),
       courses: acad.courses,
+      currentSemester: (await D.loadConfig(store)).currentSemester || 0,
     });
   });
   route('POST', '/api/admin/faculties', { admin: 'academics' }, async (req, res, ctx) => {
@@ -341,11 +342,31 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
     const deps = await store.list('departments');
     const ids = Array.isArray(b.departmentIds) ? [...new Set(b.departmentIds.map(String))] : [];
     if (ids.some((id) => !deps.some((d) => d.id === id))) throw new HttpError(400, 'One of the departments is not valid.');
-    return { id: existing ? existing.id : newId(), code, name: clean(b.name, 90), level, departmentIds: ids };
+    const out = { id: existing ? existing.id : newId(), code, name: clean(b.name, 90), level, departmentIds: ids };
+    if (existing && existing.units) out.units = existing.units;
+    // A request that says nothing about the semester keeps the one the course already has.
+    const sm = Number(b.semester === undefined && existing ? existing.semester : b.semester); if (sm === 1 || sm === 2) out.semester = sm;
+    return out;
   }
   route('POST', '/api/admin/courses', { admin: 'academics' }, async (req, res, ctx) => {
     const c = await readCourse(ctx.body, null); await store.put('courses', c);
     send(res, 200, { ok: true, id: c.id });
+  });
+  // The semester the university calendar is on (0 = not set). Saved on its own so no other setting is touched.
+  route('PUT', '/api/admin/semester', { admin: 'academics' }, async (req, res, ctx) => {
+    const n = Number((ctx.body || {}).currentSemester);
+    if (![0, 1, 2].includes(n)) throw new HttpError(400, 'Choose the first semester, the second semester, or leave it unset.');
+    const cur = await D.loadConfig(store); await store.put('settings', Object.assign({}, cur, { id: 'config', currentSemester: n }));
+    send(res, 200, { ok: true, currentSemester: n });
+  });
+  // Set the semester of many courses in one go (0 clears it, so the course counts in both semesters).
+  route('POST', '/api/admin/courses/semester', { admin: 'academics' }, async (req, res, ctx) => {
+    const b = ctx.body || {}; const sm = Number(b.semester);
+    if (![0, 1, 2].includes(sm)) throw new HttpError(400, 'Choose the first semester, the second semester, or both.');
+    const ids = new Set((Array.isArray(b.ids) ? b.ids : []).map(String).slice(0, 2000)); if (!ids.size) throw new HttpError(400, 'There are no courses to change.');
+    let n = 0;
+    for (const c of await store.list('courses')) { if (!ids.has(c.id)) continue; if (sm) c.semester = sm; else delete c.semester; await store.put('courses', c); n++; }
+    send(res, 200, { ok: true, changed: n });
   });
   // Many courses at once (from a registration form): new codes are created, existing codes are linked to this department.
   route('POST', '/api/admin/courses/bulk', { admin: 'academics' }, async (req, res, ctx) => {
@@ -815,6 +836,7 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
       passMin: (() => { if (b.passMin === undefined || b.passMin === '') return cur.passMin || 6; const n = Number(b.passMin); if (!Number.isInteger(n) || n < 1 || n > 200) throw new HttpError(400, 'The pass minimum must be a whole number from 1 to 200.'); return n; })(),
       passEnds: (() => { const d = String(b.passEnds || '').trim(); if (d && !isDate(d)) throw new HttpError(400, 'Pick a valid last day for the semester pass.'); return d; })(),
       levelOpen: cur.levelOpen, levelEnds: cur.levelEnds,
+      currentSemester: cur.currentSemester || 0, // changed on the Academics page only
       moveOn: bool(b.moveOn), moveCount: bool(b.moveCount),
       moveEnds: (() => { const d = String(b.moveEnds || '').trim(); if (d && !isDate(d)) throw new HttpError(400, 'Pick a valid day for the move-over countdown.'); return d; })(),
       moveTitle: clean(b.moveTitle, 80), moveText: clean(b.moveText, 240),
