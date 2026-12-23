@@ -192,7 +192,7 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
     const codes = new Set(acad.courses.filter((c) => Ac.courseApplies(c, user)).map((c) => c.code));
     let pool = quizzes.filter((q) => !q.hidden && q.questions.length && D.hasAccess(user, q));
     // Only the student's own class. No question is better than one from another department.
-    pool = pool.filter((q) => codes.has(q.course));
+    pool = pool.filter((q) => D.hasAnyCode(q, codes));
     pool.sort((a, b) => String(a.id).localeCompare(String(b.id)));
     const flat = []; pool.forEach((q) => q.questions.forEach((_, i) => flat.push([q, i])));
     if (!flat.length) return null;
@@ -202,11 +202,11 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
   }
   const liveStreak = (q, date) => (q && (q.date === date || q.date === D.lagosDate(Date.now() - DAY)) ? q.streak || 0 : 0);
   route('GET', '/api/qotd', {}, async (req, res) => {
-    const u = await need(req); const t = await todaysQuestion(u);
+    const u = await need(req); const t = await todaysQuestion(u); const acad0 = (await Ac.loadAcademics(store)).courses;
     const rec = await store.get('scores', u.id); const q = rec && rec.qotd;
     if (!t) return send(res, 200, { none: true, streak: liveStreak(q, D.lagosDate()), best: (q && q.best) || 0 });
     const x = t.quiz.questions[t.i];
-    const out = { date: t.date, quizId: t.quiz.id, title: t.quiz.title, course: t.quiz.course, i: t.i, q: x.q, o: x.o, streak: liveStreak(q, t.date), best: (q && q.best) || 0, points: QOTD_POINTS };
+    const out = { date: t.date, quizId: t.quiz.id, title: t.quiz.title, course: D.courseFor(t.quiz, u, acad0), i: t.i, q: x.q, o: x.o, streak: liveStreak(q, t.date), best: (q && q.best) || 0, points: QOTD_POINTS };
     if (q && q.date === t.date) Object.assign(out, { answered: true, picked: q.picked, correct: q.correct, a: x.a, e: x.e || '' });
     send(res, 200, out);
   });

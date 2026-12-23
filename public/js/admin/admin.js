@@ -263,7 +263,7 @@ const views = {
   async materials() {
     await loadAcad(); const list = await api('GET', '/api/admin/materials'); A.cache.materials = list;
     return html`${head('Resources',plural(list.length, 'resource') + '. Notes, past questions, slides, videos and links.', html`<button class="btn ghost" data-action="mat-bulk" type="button">${icon('upload', 18)} Bulk upload</button> <button class="btn primary" data-action="mat-new" type="button">${icon('plus', 18)} Add resource</button>`)}
-      ${list.length ? html`<div class="tbl-wrap"><table><thead><tr><th>Title</th><th>For</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${list.map((m) => html`<tr><td><b>${m.title}</b><br><span class="tiny muted">${m.fileName || m.link || 'Notes only'}</span></td><td><span class="chip">${m.scope === 'department' ? dName(m.departmentId) || 'Department' : m.scope === 'faculty' ? fName(m.facultyId) || 'Faculty' : m.scope === 'university' ? 'Whole university' : m.course}</span></td><td>${kindLabel[m.kind] || m.kind}</td>
+      ${list.length ? html`<div class="tbl-wrap"><table><thead><tr><th>Title</th><th>For</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${list.map((m) => html`<tr><td><b>${m.title}</b><br><span class="tiny muted">${m.fileName || m.link || 'Notes only'}</span></td><td><span class="chip">${m.scope === 'department' ? dName(m.departmentId) || 'Department' : m.scope === 'faculty' ? fName(m.facultyId) || 'Faculty' : m.scope === 'university' ? 'Whole university' : ''}</span>${m.scope ? '' : codeTags(m)}</td><td>${kindLabel[m.kind] || m.kind}</td>
         <td>${m.paid ? html`<span class="chip brand">${naira(m.price)}</span> ` : ''}${m.pinned ? html`<span class="chip brand">Pinned</span> ` : ''}${m.publishAt ? html`<span class="chip brand">Goes live ${whenLabel(m.publishAt)}</span>` : m.hidden ? html`<span class="chip grey">Hidden</span>` : html`<span class="chip good">Live</span>`}</td>
         <td><div class="actions"><button class="btn ghost small icon" data-action="mat-pin" data-id="${m.id}" type="button" title="${m.pinned ? 'Unpin' : 'Pin to top'}" aria-label="${m.pinned ? 'Unpin' : 'Pin'}">${icon('pin', 17)}</button>
         <button class="btn ghost small icon" data-action="mat-hide" data-id="${m.id}" type="button" title="${m.hidden ? 'Show' : 'Hide'}" aria-label="${m.hidden ? 'Show' : 'Hide'}">${icon(m.hidden ? 'eye' : 'eyeoff', 17)}</button>
@@ -295,7 +295,7 @@ const views = {
   async quizzes() {
     const list = await api('GET', '/api/admin/quizzes'); A.cache.quizzes = list;
     return html`${head('Quizzes', plural(list.length, 'quiz', 'quizzes') + '.', html`<button class="btn primary" data-action="qz-new" type="button">${icon('plus', 18)} New quiz</button>`)}
-      ${list.length ? html`<div class="tbl-wrap"><table><thead><tr><th>Quiz</th><th>Course</th><th class="num">Questions</th><th class="num">Attempts</th><th class="num">Avg</th><th>Status</th><th></th></tr></thead><tbody>${list.map((q) => html`<tr><td><b>${q.title}</b></td><td><span class="chip">${q.course}</span></td><td class="num">${q.questions.length}</td><td class="num">${q.stats.attempts}</td><td class="num">${q.stats.avgPct === null ? '—' : q.stats.avgPct + '%'}</td>
+      ${list.length ? html`<div class="tbl-wrap"><table><thead><tr><th>Quiz</th><th>Course</th><th class="num">Questions</th><th class="num">Attempts</th><th class="num">Avg</th><th>Status</th><th></th></tr></thead><tbody>${list.map((q) => html`<tr><td><b>${q.title}</b></td><td>${codeTags(q)}</td><td class="num">${q.questions.length}</td><td class="num">${q.stats.attempts}</td><td class="num">${q.stats.avgPct === null ? '—' : q.stats.avgPct + '%'}</td>
         <td>${q.paid ? html`<span class="chip brand">${naira(q.price)}</span> ` : ''}${q.publishAt ? html`<span class="chip brand">Goes live ${whenLabel(q.publishAt)}</span>` : q.hidden ? html`<span class="chip grey">Hidden</span>` : html`<span class="chip good">Live</span>`}</td>
         <td><div class="actions"><button class="btn ghost small icon" data-action="qz-hide" data-id="${q.id}" type="button" title="${q.hidden ? 'Show' : 'Hide'}" aria-label="${q.hidden ? 'Show' : 'Hide'} ${q.title}">${icon(q.hidden ? 'eye' : 'eyeoff', 17)}</button>
         <button class="btn ghost small icon" data-action="qz-edit" data-id="${q.id}" type="button" title="Edit" aria-label="Edit ${q.title}">${icon('edit', 17)}</button>
@@ -354,7 +354,7 @@ const views = {
 
   async uploads() {
     await loadAcad(); const d = await api('GET', '/api/admin/uploads');
-    const row = (m, review) => html`<div class="cm"><div class="cm-top"><b>${m.title}</b><span class="chip">${m.course}</span><span class="tiny muted">${kindLabel[m.kind] || 'Resource'} · by ${m.by || 'student'} · ${ago(m.addedAt)}</span>${review ? '' : html`<span class="chip ${m.status === 'approved' ? 'good' : 'bad'}">${m.status}</span>`}</div>
+    const row = (m, review) => html`<div class="cm"><div class="cm-top"><b>${m.title}</b>${codeTags(m)}<span class="tiny muted">${kindLabel[m.kind] || 'Resource'} · by ${m.by || 'student'} · ${ago(m.addedAt)}</span>${review ? '' : html`<span class="chip ${m.status === 'approved' ? 'good' : 'bad'}">${m.status}</span>`}</div>
       ${m.note ? html`<p>${m.note}</p>` : ''}${m.reason ? html`<p class="tiny muted">Reason: ${m.reason}</p>` : ''}
       ${review ? html`<div class="actions">${m.fileId ? html`<a class="btn ghost small" href="/files/${m.fileId}" target="_blank" rel="noopener">${icon('eye', 15)} Open file</a>` : ''}${m.link ? html`<a class="btn ghost small" href="${m.link}" target="_blank" rel="noopener noreferrer nofollow">${icon('link', 15)} Link</a>` : ''}
         <button class="btn primary small" data-action="up-approve" data-id="${m.id}" type="button">${icon('check', 15)} Approve</button><button class="btn ghost small" data-action="up-reject" data-id="${m.id}" data-title="${m.title}" type="button">Reject</button></div>` : ''}</div>`;
@@ -606,6 +606,29 @@ async function route() {
 const reload = () => route();
 
 /* ---------- dialogs: resources ---------- */
+/* One item, many course codes: tick every course it serves. Students see it under their own class's code. */
+const codesOfItem = (x) => (x && Array.isArray(x.courses) && x.courses.length ? x.courses : x && x.course ? [x.course] : []);
+const codeTags = (x) => codesOfItem(x).map((c) => html`<span class="chip">${c}</span>`);
+const coursePicker = (selected, name = 'courses') => {
+  const sel = new Set(selected || []);
+  const known = new Set(A.acad.courses.map((c) => c.code));
+  const dn = (c) => (c.departmentIds && c.departmentIds.length ? c.departmentIds.map((id) => ((A.acad.departments.find((d) => d.id === id) || {}).name || '')).filter(Boolean).join(', ') : 'all departments');
+  const rows = A.acad.courses.slice().sort((a, b) => (sel.has(b.code) - sel.has(a.code)) || a.code.localeCompare(b.code));
+  return html`<div class="cpick" data-cpick><span class="lbl">Courses (tick every course this serves)</span>
+    <input type="search" class="cpick-q" placeholder="Search by code or name" aria-label="Search courses" autocomplete="off">
+    <div class="cpick-list">${[...sel].filter((c) => !known.has(c)).map((c) => html`<label class="check small"><input type="checkbox" name="${name}" value="${c}" checked> ${c} <span class="muted">(not in Academics yet)</span></label>`)}${rows.map((c) => html`<label class="check small" data-q="${(c.code + ' ' + (c.name || '') + ' ' + dn(c)).toLowerCase()}"><input type="checkbox" name="${name}" value="${c.code}" ${sel.has(c.code) ? raw('checked') : ''}> <span><b>${c.code}</b>${c.name ? ' · ' + c.name : ''}<span class="muted tiny"> ${c.level}L, ${dn(c)}</span></span></label>`)}</div>
+    <div class="cpick-n tiny muted" aria-live="polite"></div></div>`;
+};
+const pickedCodes = (form) => [...form.querySelectorAll('input[name=courses]:checked')].map((i) => i.value);
+function wirePicker(box) {
+  box.querySelectorAll('[data-cpick]').forEach((pk) => {
+    const n = pk.querySelector('.cpick-n'); const q = pk.querySelector('.cpick-q');
+    const count = () => { const k = pk.querySelectorAll('input:checked').length; n.textContent = k ? k + ' course' + (k === 1 ? '' : 's') + ' ticked' + (k > 1 ? '. One file, one quiz, shown to each class under its own code.' : '.') : 'Tick at least one course.'; };
+    pk.addEventListener('change', (e) => { if (e.target.checked && pk.querySelectorAll('input:checked').length > 8) { e.target.checked = false; toast('One item can serve at most 8 courses.', 'bad'); } count(); });
+    q.addEventListener('input', () => { const t = q.value.trim().toLowerCase(); pk.querySelectorAll('label[data-q]').forEach((l) => { l.hidden = !!t && !l.dataset.q.includes(t); }); });
+    count();
+  });
+}
 const courseSelect = (sel) => html`<option value="">Choose a course</option>${A.acad.courses.map((c) => html`<option value="${c.code}" ${c.code === sel ? raw('selected') : ''}>${c.code}${c.name ? ' · ' + c.name : ''} (${c.level}${c.departmentIds.length ? '' : ', all depts'})</option>`)}${sel && !A.acad.courses.some((c) => c.code === sel) ? html`<option value="${sel}" selected>${sel} (not in Academics yet)</option>` : ''}`;
 function materialDialog(m) {
   const edit = !!m; const sc = edit && m.scope ? m.scope : 'course';
@@ -615,7 +638,7 @@ function materialDialog(m) {
       <label class="field"><span>Who is this for?</span><select name="scope" data-change="mat-scope"><option value="course" ${sc === 'course' ? raw('selected') : ''}>Students of one course</option><option value="department" ${sc === 'department' ? raw('selected') : ''}>A whole department (all levels)</option><option value="faculty" ${sc === 'faculty' ? raw('selected') : ''}>A whole faculty (all its departments)</option><option value="university" ${sc === 'university' ? raw('selected') : ''}>The whole university (all faculties)</option></select><small>Department, faculty and university documents appear in Campus documents and are always free.</small></label>
       <div data-sc="department" ${sc === 'department' ? '' : raw('hidden')}><label class="field"><span>Department</span><select name="departmentId"><option value="">Choose a department</option>${A.acad.departments.map((d) => html`<option value="${d.id}" ${edit && m.departmentId === d.id ? raw('selected') : ''}>${d.name} (${fName(d.facultyId)})</option>`)}</select></label></div>
       <div data-sc="faculty" ${sc === 'faculty' ? '' : raw('hidden')}><label class="field"><span>Faculty</span><select name="facultyId"><option value="">Choose a faculty</option>${A.acad.faculties.map((f) => html`<option value="${f.id}" ${edit && m.facultyId === f.id ? raw('selected') : ''}>${f.name}</option>`)}</select></label></div>
-      <div class="grid2"><label class="field" data-sc="course" ${sc === 'course' ? '' : raw('hidden')}><span>Course</span><select name="course">${courseSelect(edit ? m.course : '')}</select></label>
+      <div class="grid2"><div data-sc="course" style="grid-column:1/-1" ${sc === 'course' ? '' : raw('hidden')}>${coursePicker(edit ? codesOfItem(m) : [])}</div>
       <label class="field"><span>Type</span><select name="kind">${Object.keys(kindLabel).map((k) => html`<option value="${k}" ${edit && m.kind === k ? raw('selected') : ''}>${kindLabel[k]}</option>`)}</select></label></div>
       <label class="field"><span>Notes (optional)</span><textarea name="note" maxlength="8000">${edit ? m.note || '' : ''}</textarea></label>
       <label class="field"><span>Link (optional)</span><input name="link" inputmode="url" placeholder="Paste a YouTube or Google Drive link, or any web link" value="${edit ? m.link || '' : ''}" data-input="mat-link"><small id="mat-link-hint"></small></label>
@@ -632,6 +655,7 @@ function materialDialog(m) {
   box.querySelector('form').dataset.id = edit ? m.id : '';
   box.querySelector('form').closeFn = close;
   const li = box.querySelector('[name=link]'); if (li) linkHint(li);
+  wirePicker(box);
 }
 
 
@@ -659,7 +683,7 @@ function sponsorDialog(x) {
 async function packDialog(x) {
   const edit = !!x; const v = (k, d = '') => (edit && x[k] !== undefined && x[k] !== null ? x[k] : d);
   const [mats, qzs] = await Promise.all([api('GET', '/api/admin/materials'), api('GET', '/api/admin/quizzes')]);
-  const paid = mats.filter((m) => m.paid && !m.scope).map((m) => ({ id: m.id, title: m.title, course: m.course, price: m.price, kind: 'Note' })).concat(qzs.filter((q) => q.paid).map((q) => ({ id: q.id, title: q.title, course: q.course, price: q.price, kind: 'Quiz' }))).sort((a, b) => (a.course + a.title).localeCompare(b.course + b.title));
+  const paid = mats.filter((m) => m.paid && !m.scope).map((m) => ({ id: m.id, title: m.title, course: codesOfItem(m).join(' / '), price: m.price, kind: 'Note' })).concat(qzs.filter((q) => q.paid).map((q) => ({ id: q.id, title: q.title, course: q.course, price: q.price, kind: 'Quiz' }))).sort((a, b) => (a.course + a.title).localeCompare(b.course + b.title));
   const have = new Set(v('itemIds', []));
   const { box, close } = dialog(html`<h3>${edit ? 'Edit pack' : 'New pack'}</h3><div class="msg alert bad" hidden role="alert"></div>
     <form data-submit="pk-save" novalidate>
@@ -699,7 +723,7 @@ function quizDialog(qz) {
   const { box, close } = dialog(html`<h3>${qz ? 'Edit quiz' : 'New quiz'}</h3><div class="msg alert bad" hidden role="alert"></div>
     <form data-submit="qz-save" novalidate>
       <div class="grid2"><label class="field"><span>Quiz title</span><input name="title" maxlength="120" required value="${Q.title}" autofocus></label>
-      <label class="field"><span>Course</span><select name="course" required>${courseSelect(Q.course)}</select></label></div>
+      </div><div class="field" style="margin-bottom:12px">${coursePicker(codesOfItem(Q))}</div>
       <div class="paid-box" style="margin-bottom:16px"><label class="check"><input type="checkbox" name="paid" ${Q.paid ? raw('checked') : ''}> Paid (students must pay to open this)</label>
         <label class="field" style="margin-top:8px"><span>Price in naira</span><input name="price" type="number" inputmode="numeric" min="1" step="1" placeholder="e.g. 500" value="${Q.paid ? Q.price : ''}"></label></div>
       <label class="check" style="margin-bottom:16px"><input type="checkbox" name="hidden" ${Q.hidden ? raw('checked') : ''}> Hidden from students (draft)</label>
@@ -708,7 +732,7 @@ function quizDialog(qz) {
       <div class="row gap-s wrap-r" style="margin-bottom:18px"><button class="btn ghost small" data-action="qz-addq" type="button">${icon('plus', 15)} Add question</button><button class="btn ghost small" data-action="qz-bulk" type="button">${icon('upload', 15)} Paste many questions</button></div>
       ${qz ? '' : html`<label class="check small" style="margin-bottom:14px"><input type="checkbox" name="notify" checked> Send a notification to students of this course</label>`}
       <div class="row end gap"><button class="btn ghost" data-close type="button">Cancel</button><button class="btn primary" type="submit">${qz ? 'Save quiz' : 'Create quiz'}</button></div></form>`, { wide: true });
-  const f = box.querySelector('form'); f.dataset.id = qz ? qz.id : ''; f.closeFn = close;
+  const f = box.querySelector('form'); f.dataset.id = qz ? qz.id : ''; f.closeFn = close; wirePicker(box);
 }
 function bulkDialog(form) {
   const { box, close } = dialog(html`<h3>Paste many questions</h3><p class="muted small" style="margin-bottom:10px">One question per block, blocks separated by a blank line. <span class="mono">Why:</span> is optional.</p>
@@ -1074,7 +1098,7 @@ const submits = {
   },
   async 'mat-save'(form) {
     await busy(form, async () => {
-      const body = { title: val(form, 'title'), scope: val(form, 'scope'), departmentId: val(form, 'departmentId'), facultyId: val(form, 'facultyId'), course: (val(form, 'course') || '').toUpperCase(), kind: val(form, 'kind'), note: val(form, 'note'), link: val(form, 'link'), paid: chk(form, 'paid'), appOnly: chk(form, 'appOnly'), price: val(form, 'price'), pinned: chk(form, 'pinned'), hidden: chk(form, 'hidden') || !!val(form, 'publishAt'), publishAt: val(form, 'publishAt'), notify: chk(form, 'notify'), removeFile: chk(form, 'removeFile') };
+      const body = { title: val(form, 'title'), scope: val(form, 'scope'), departmentId: val(form, 'departmentId'), facultyId: val(form, 'facultyId'), courses: pickedCodes(form), kind: val(form, 'kind'), note: val(form, 'note'), link: val(form, 'link'), paid: chk(form, 'paid'), appOnly: chk(form, 'appOnly'), price: val(form, 'price'), pinned: chk(form, 'pinned'), hidden: chk(form, 'hidden') || !!val(form, 'publishAt'), publishAt: val(form, 'publishAt'), notify: chk(form, 'notify'), removeFile: chk(form, 'removeFile') };
       const file = form.querySelector('[name=file]').files[0];
       if (file) { if (file.size > 12 * 1024 * 1024) throw new Error('That file is over 12 MB.'); body.file = await readFile(file); }
       const id = form.dataset.id;
@@ -1085,7 +1109,7 @@ const submits = {
   async 'qz-save'(form) {
     syncQ(form);
     await busy(form, async () => {
-      const body = { title: val(form, 'title'), course: val(form, 'course').toUpperCase(), paid: chk(form, 'paid'), price: val(form, 'price'), hidden: chk(form, 'hidden') || !!val(form, 'publishAt'), publishAt: val(form, 'publishAt'), notify: chk(form, 'notify'), questions: Q.questions };
+      const body = { title: val(form, 'title'), courses: pickedCodes(form), paid: chk(form, 'paid'), price: val(form, 'price'), hidden: chk(form, 'hidden') || !!val(form, 'publishAt'), publishAt: val(form, 'publishAt'), notify: chk(form, 'notify'), questions: Q.questions };
       const id = form.dataset.id;
       await api(id ? 'PUT' : 'POST', '/api/admin/quizzes' + (id ? '/' + id : ''), body);
       form.closeFn(); toast(id ? 'Quiz saved.' : 'Quiz created.'); reload();
@@ -1205,7 +1229,7 @@ Object.assign(actions, {
     const u = (A.cache.students || []).find((x) => x.id === el.dataset.id); if (!u) return;
     const [mats, qzs, packs] = await Promise.all([api('GET', '/api/admin/materials'), api('GET', '/api/admin/quizzes'), api('GET', '/api/admin/packs')]);
     A.cache.packsForAccess = packs;
-    const paid = mats.map((m) => ({ id: m.id, title: m.title, course: m.course, price: m.price, paid: m.paid, kind: 'Note' })).concat(qzs.map((q) => ({ id: q.id, title: q.title, course: q.course, price: q.price, paid: q.paid, kind: 'Quiz' }))).filter((x) => x.paid);
+    const paid = mats.map((m) => ({ id: m.id, title: m.title, course: codesOfItem(m).join(' / '), price: m.price, paid: m.paid, kind: 'Note' })).concat(qzs.map((q) => ({ id: q.id, title: q.title, course: q.course, price: q.price, paid: q.paid, kind: 'Quiz' }))).filter((x) => x.paid);
     const have = new Set(u.unlocked || []);
     const end = (A.config && A.config.passEnds) || '';
     simpleDialog('Access for ' + u.username, html`<label class="field"><span>Semester pass valid until</span><input name="paidUntil" type="date" value="${u.paidUntil || ''}"><small>Leave empty for no pass. ${end ? 'This semester ends ' + end + '.' : 'Set the semester end date under Site settings.'}</small></label>
@@ -1279,7 +1303,7 @@ document.addEventListener('submit', (ev) => {
 });
 document.addEventListener('input', (ev) => { const el = ev.target.closest('[data-input]'); if (el && actions[el.dataset.input]) actions[el.dataset.input](el, ev); });
 window.addEventListener('hashchange', () => { if (A.me && A.me.admin) route(); });
-initTools({ A, isMaster, canDo, renderView: () => route() });
+initTools({ A, isMaster, canDo, coursePicker, wirePicker, pickedCodes, renderView: () => route() });
 
 async function start() {
   try { A.me = await api('GET', '/api/admin/me'); } catch (e) { root.textContent = e.message; return; }
@@ -1312,14 +1336,13 @@ Object.assign(actions, scanActions, importActions, {
     const { box, close } = dialog(html`<h3>Bulk upload resources</h3><p class="muted small">Pick many files at once. Each becomes a resource, titled from its file name. You can also paste a list of links.</p>
       <div class="msg alert bad" hidden role="alert"></div>
       <form data-submit="mat-bulk-go" novalidate>
-        <div class="grid2"><label class="field"><span>Course</span><select name="course" required>${courseSelect('')}</select></label>
-          <label class="field"><span>Type</span><select name="kind">${Object.keys(kindLabel).map((k) => html`<option value="${k}">${kindLabel[k]}</option>`)}</select></label></div>
+        <div style="margin-bottom:10px">${coursePicker([])}</div><div class="grid2"><label class="field"><span>Type</span><select name="kind">${Object.keys(kindLabel).map((k) => html`<option value="${k}">${kindLabel[k]}</option>`)}</select></label></div>
         <label class="field"><span>Files (PDF, Word, PowerPoint or pictures)</span><input name="files" type="file" multiple accept=".pdf,.docx,.pptx,image/png,image/jpeg,image/webp"></label>
         <label class="field"><span>Links (optional): one per line as <span class="mono">Title | link</span></span><textarea name="links" class="code" rows="4" placeholder="Glycolysis explained | https://www.youtube.com/watch?v=…"></textarea></label>
         <label class="check small" style="margin-bottom:12px"><input type="checkbox" name="notify"> Notify students (sends one notification per upload)</label>
         <div id="bulk-log" class="small muted" style="margin-bottom:8px"></div>
         <div class="row end gap"><button class="btn ghost" data-close type="button">Cancel</button><button class="btn primary" type="submit">Upload</button></div></form>`);
-    box.querySelector('form').closeFn = close;
+    box.querySelector('form').closeFn = close; wirePicker(box);
   },
   async 'lvl-close'() { await api('POST', '/api/admin/level-window', { open: false }); toast('Level window closed.'); reload(); },
   async 'tr-preview'(el) {
@@ -1356,7 +1379,7 @@ Object.assign(submits, {
   async 'mat-bulk-go'(form) { await busy(form, () => bulkRun(form)); },
 });
 async function bulkRun(form) {
-    const course = val(form, 'course').toUpperCase(); if (!course) throw new Error('Choose the course first.');
+    const courses = pickedCodes(form); if (!courses.length) throw new Error('Tick at least one course first.');
     const kind = val(form, 'kind'); const notify = chk(form, 'notify'); const files = [...form.querySelector('[name=files]').files];
     const links = val(form, 'links').split(/\r?\n/).map((l) => l.split('|').map((x) => x.trim())).filter((p) => p.length >= 2 && /^https?:\/\//i.test(p[1]));
     if (!files.length && !links.length) throw new Error('Pick some files or paste some links.');
@@ -1365,11 +1388,11 @@ async function bulkRun(form) {
     const nice = (name) => name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Untitled';
     for (const f of files) {
       log.textContent = 'Uploading ' + (++n) + ' of ' + total + ': ' + f.name;
-      try { if (f.size > 12 * 1024 * 1024) throw new Error('over 12 MB'); await api('POST', '/api/admin/materials', { title: nice(f.name), course, kind, notify, file: await readFile(f) }); ok++; } catch (e) { failed.push(f.name + ' (' + e.message + ')'); }
+      try { if (f.size > 12 * 1024 * 1024) throw new Error('over 12 MB'); await api('POST', '/api/admin/materials', { title: nice(f.name), courses, kind, notify, file: await readFile(f) }); ok++; } catch (e) { failed.push(f.name + ' (' + e.message + ')'); }
     }
     for (const [title, link] of links) {
       log.textContent = 'Adding ' + (++n) + ' of ' + total + ': ' + title;
-      try { await api('POST', '/api/admin/materials', { title: title.slice(0, 120), course, kind: /youtu|drive\.google/i.test(link) && kind === 'notes' ? 'video' : kind, notify, link }); ok++; } catch (e) { failed.push(title + ' (' + e.message + ')'); }
+      try { await api('POST', '/api/admin/materials', { title: title.slice(0, 120), courses, kind: /youtu|drive\.google/i.test(link) && kind === 'notes' ? 'video' : kind, notify, link }); ok++; } catch (e) { failed.push(title + ' (' + e.message + ')'); }
     }
     if (failed.length) { msg.textContent = ok + ' added. These failed: ' + failed.join('; '); msg.hidden = false; log.textContent = ''; reload(); return; }
     form.closeFn(); toast(ok + ' resource' + (ok === 1 ? '' : 's') + ' added.'); reload();

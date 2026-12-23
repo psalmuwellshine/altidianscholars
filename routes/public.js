@@ -116,7 +116,7 @@ module.exports = function registerPublic({ route, store, send, userOf, fileTypes
           const show = open && !needApp;
           // A locked item still shows its title and price, but none of its content.
           return {
-            id: m.id, title: m.title, course: m.course, kind: m.kind, pinned: !!m.pinned, addedAt: m.addedAt, ...(m.byName ? { by: m.byName } : {}),
+            id: m.id, title: m.title, course: D.courseFor(m, user, academics.courses), kind: m.kind, pinned: !!m.pinned, addedAt: m.addedAt, ...(m.byName ? { by: m.byName } : {}),
             note: show ? m.note || '' : '', link: show ? m.link || '' : '', fileId: show ? m.fileId || '' : '', fileName: show ? m.fileName || '' : '',
             ...(m.paid ? { paid: true, price: m.price, locked: !open } : {}),
             ...(needApp ? { needApp: true } : {}),
@@ -131,12 +131,12 @@ module.exports = function registerPublic({ route, store, send, userOf, fileTypes
           const items = x.itemIds.map((id) => materials.find((m) => m.id === id) || quizzes.find((q) => q.id === id)).filter((m) => m && !m.hidden);
           const have = (m) => D.hasAccess(user, m);
           return { id: x.id, name: x.name, description: x.description || '', price: x.price, count: items.length, value: items.reduce((a, m) => a + (m.price || 0), 0), owned: items.length > 0 && items.every(have),
-            items: items.map((m) => ({ title: m.title, course: m.course || '' })) };
+            items: items.map((m) => ({ title: m.title, course: D.courseFor(m, user, academics.courses) || '' })) };
         }).filter((x) => x.count >= 2),
       quizzes: visibleQuizzes.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0)).map((q) => {
         const open = D.hasAccess(user, q);
         // A locked quiz keeps its title, price and question count, but no questions or answers.
-        return { ...q, count: q.questions.length, questions: open ? q.questions : [], ...(q.paid ? { locked: !open } : {}) };
+        return { ...q, course: D.courseFor(q, user, academics.courses), count: q.questions.length, questions: open ? q.questions : [], ...(q.paid ? { locked: !open } : {}) };
       }),
       events: events.filter((e) => Cl.classMatch(e, user)).sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || ''))).slice(0, 200)
         .map((e) => ({ id: e.id, title: e.title, date: e.date, time: e.time, location: e.location, description: e.description, link: e.link, ...(e.departmentId || e.level ? { scoped: true } : {}), ...(e.byName ? { by: e.byName } : {}) })),
@@ -468,12 +468,12 @@ module.exports = function registerPublic({ route, store, send, userOf, fileTypes
   /* ---------- spaced review: questions a student missed come back on a schedule ---------- */
   route('GET', '/api/review', {}, async (req, res) => {
     const user = await userOf(req); if (!user) throw new HttpError(401, 'Please log in first.');
-    const rec = await store.get('scores', user.id); const quizzes = await store.list('quizzes');
+    const rec = await store.get('scores', user.id); const quizzes = await store.list('quizzes'); const courses0 = await store.list('courses');
     if (!rec) return send(res, 200, { total: 0, later: 0, questions: [], weak: [] });
     const r = Rv.dueRound(rec, quizzes, qHash, user);
     if (r.changed) await store.put('scores', rec);
-    send(res, 200, { total: r.total, later: r.later, weak: Rv.weak(rec, quizzes, user, 3),
-      questions: r.round.map((x) => ({ h: x.h, quizId: x.quiz.id, title: x.quiz.title, course: x.quiz.course, q: x.x.q, o: x.x.o })) });
+    send(res, 200, { total: r.total, later: r.later, weak: Rv.weak(rec, quizzes, user, 3).map((w) => { const q = quizzes.find((x) => x.id === w.id); return q ? { ...w, course: D.courseFor(q, user, courses0) } : w; }),
+      questions: r.round.map((x) => ({ h: x.h, quizId: x.quiz.id, title: x.quiz.title, course: D.courseFor(x.quiz, user, courses0), q: x.x.q, o: x.x.o })) });
   });
   route('POST', '/api/review/answer', { limit: ['review', 120, 10 * 60 * 1000] }, async (req, res, ctx) => {
     const user = await userOf(req); if (!user) throw new HttpError(401, 'Please log in first.');
