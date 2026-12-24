@@ -141,7 +141,7 @@ export async function hydrateTransfer(S) {
     const depOpts = A.faculties.map((f) => html`<optgroup label="${f.name}">${A.departments.filter((d) => d.facultyId === f.id).map((d) => html`<option value="${d.id}">${d.name}</option>`)}</optgroup>`);
     const declare = html`<form data-submit="tr-declare" novalidate><div class="msg alert bad" hidden role="alert"></div>
       <p class="small">Applied for an inter or intra faculty transfer? Enter your matric number. When the transfer list is published, you are moved to your new department automatically if your number is on it.</p>
-      <label class="field"><span>Matric number</span><input name="matric" required autocomplete="off" maxlength="25" placeholder="e.g. NDU/MLS/2023/001" style="text-transform:uppercase"><small>Used only to match the transfer list.</small></label>
+      <label class="field"><span>Matric number</span><input name="matric" required autocomplete="off" maxlength="25" placeholder="e.g. UG/21/0007" style="text-transform:uppercase"><small>Used only to match the transfer list.</small></label>
       <button class="btn primary" type="submit">I applied for a transfer</button></form>`;
     let out = '';
     if (t.declared) {

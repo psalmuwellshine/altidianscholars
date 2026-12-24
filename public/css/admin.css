@@ -91,3 +91,13 @@ body.sel-on { padding-bottom: 84px; }
 
 /* A dialog opened from Select mode must not sit under the bulk bar */
 body:has(.modal-back) .bulk-bar { display: none; }
+
+/* Overview: the weekly summary lines up with the tiles below it, and the two lists fill the row */
+.ov-week { margin: 6px 0 24px; }
+.ov-week-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.ov-week-head h3 { margin: 0; }
+.ov-week .kpi, .k-grid .kpi { min-width: 0; overflow-wrap: anywhere; }
+.ov-cards { display: grid; gap: 16px; margin-top: 20px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.ov-cards .card { min-width: 0; overflow-x: auto; }
+.ov-cards table td { vertical-align: middle; }
+.ov-cards table td.num { white-space: nowrap; text-align: right; }
