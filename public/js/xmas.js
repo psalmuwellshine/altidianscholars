@@ -63,6 +63,42 @@
     }
     document.body.appendChild(d);
   }
+  /* hold the snow: a finger (or mouse button) on a piece keeps it where it is; it falls again 0.7s after letting go.
+     The snow layer never takes the tap itself, so buttons and links under a flake keep working. */
+  var REACH = 26, FREE_AFTER = 700; // the touch area is bigger than the flake, which is tiny
+  function catchAt(x, y) {
+    var best = null, near = REACH, l = document.querySelectorAll('#xm-snow i');
+    if (root.classList.contains('xm-nosnow')) return null;
+    for (var i = 0; i < l.length; i++) {
+      var r = l[i].getBoundingClientRect(); if (!r.width) continue;
+      var d = Math.hypot(r.left + r.width / 2 - x, r.top + r.height / 2 - y);
+      if (d < near) { near = d; best = l[i]; }
+    }
+    if (best) { clearTimeout(best.xmFree); best.xmHands = (best.xmHands || 0) + 1; best.classList.add('xm-held'); }
+    return best;
+  }
+  function letGo(f) {
+    if (!f || --f.xmHands > 0) return;
+    clearTimeout(f.xmFree); f.xmFree = setTimeout(function () { f.classList.remove('xm-held'); }, FREE_AFTER);
+  }
+  // listen on the touched element itself too: if the tap redraws the page, the lift never reaches the document
+  function until(node, types, match, done) {
+    function end(e) { if (!match(e)) return; types.forEach(function (t) { node.removeEventListener(t, end); }); done(); }
+    types.forEach(function (t) { node.addEventListener(t, end, { passive: true }); });
+  }
+  document.addEventListener('touchstart', function (e) {
+    Array.prototype.forEach.call(e.changedTouches, function (t) {
+      var f = catchAt(t.clientX, t.clientY); if (!f) return;
+      until(t.target, ['touchend', 'touchcancel'], function (ev) { return Array.prototype.some.call(ev.changedTouches, function (c) { return c.identifier === t.identifier; }); }, function () { letGo(f); });
+    });
+  }, { passive: true, capture: true });
+  document.addEventListener('pointerdown', function (e) {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    var f = catchAt(e.clientX, e.clientY); if (f) until(window, ['pointerup', 'blur'], function () { return true; }, function () { letGo(f); });
+  }, true);
+  // a long press on a flake should not open the phone's copy or image menu
+  document.addEventListener('contextmenu', function (e) { if (document.querySelector('#xm-snow i.xm-held')) e.preventDefault(); });
+
   function snowOn() { return get(SNOW) !== 'off'; }
   function applySnow() { root.classList.toggle('xm-nosnow', !snowOn()); var b = document.querySelectorAll('.xm-snowbtn'); for (var i = 0; i < b.length; i++) b[i].textContent = snowOn() ? 'Snow: on' : 'Snow: off'; }
   function snowButton() {

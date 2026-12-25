@@ -21,6 +21,12 @@
 /* snowflakes: the same white glow and thin blue rim as the round dots */
 #xm-snow i.xm-flake { background: none; box-shadow: none; border-radius: 0; }
 #xm-snow i.xm-flake svg { display: block; width: 100%; height: 100%; overflow: visible; }
+/* a held piece stops where it is and swells a little, so it can be seen around the finger */
+/* (scale goes on the shape inside: scaling the falling piece itself would also scale how far it has fallen) */
+#xm-snow i.xm-held { animation-play-state: paused; opacity: 1 !important; }
+#xm-snow i:not(.xm-flake).xm-held { box-shadow: 0 0 0 4px #fff, 0 0 0 5px rgba(96, 132, 196, .55), 0 0 10px 6px rgba(255, 255, 255, .8); }
+#xm-snow i.xm-flake svg { transition: scale .15s ease; }
+#xm-snow i.xm-flake.xm-held svg { scale: 1.7; }
 @keyframes xm-fall { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, calc(100vh + 24px), 0); } }
 @keyframes xm-sway { 0%, 100% { translate: -14px 0; } 50% { translate: 14px 0; } }
 .xm-nosnow #xm-snow { display: none; }
