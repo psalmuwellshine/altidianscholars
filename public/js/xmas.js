@@ -37,12 +37,24 @@
   }
   function unwatch() { if (obs) { obs.disconnect(); obs = null; } }
 
-  /* snow: plain CSS animation, no scripts per frame */
+  /* snow: plain CSS animation, no scripts per frame. Two in three are snowflakes, the rest are soft round dots. */
+  var ARMS = [
+    'M0 0V-46M0-20L-11-31M0-20L11-31M0-33L-8-41M0-33L8-41', // classic
+    'M0 0V-46M0-13L-10-21M0-13L10-21M0-24L-13-35M0-24L13-35M0-36L-7-43M0-36L7-43', // fern
+    'M0 0V-44M0-30L-10-38L0-46L10-38ZM0-10L9-16L0-22L-9-16Z', // star
+    'M0 0V-45M-13-23L0-31L13-23M-4-45a4 4 0 1 0 8 0a4 4 0 1 0-8 0' // crystal
+  ];
+  function flake(k) {
+    var g = '';
+    for (var r = 0; r < 360; r += 60) g += '<path transform="rotate(' + r + ')" d="' + ARMS[k] + '"/>';
+    return '<svg viewBox="-52 -52 104 104" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">' + g + '</svg>';
+  }
   function snow() {
     if (document.getElementById('xm-snow')) return;
     var d = document.createElement('div'); d.id = 'xm-snow'; d.setAttribute('aria-hidden', 'true');
-    for (var i = 0; i < 26; i++) {
-      var f = document.createElement('i'), s = 4 + Math.random() * 6;
+    for (var i = 0, n = 0; i < 26; i++) {
+      var dot = i % 3 === 2, f = document.createElement('i'), s = dot ? 4 + Math.random() * 5 : 8 + Math.random() * 6;
+      if (!dot) { f.className = 'xm-flake'; f.innerHTML = flake(n++ % ARMS.length); f.firstChild.style.transform = 'rotate(' + Math.round(Math.random() * 60) + 'deg)'; }
       f.style.cssText = 'left:' + (Math.random() * 100).toFixed(1) + '%;width:' + s.toFixed(1) + 'px;height:' + s.toFixed(1) + 'px;animation-duration:' + (9 + Math.random() * 11).toFixed(1) + 's,' + (3 + Math.random() * 3).toFixed(1) + 's;animation-delay:-' + (Math.random() * 18).toFixed(1) + 's,-' + (Math.random() * 5).toFixed(1) + 's;opacity:' + (0.55 + Math.random() * 0.4).toFixed(2);
       d.appendChild(f);
     }
