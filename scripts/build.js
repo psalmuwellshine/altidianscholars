@@ -13,11 +13,11 @@ esbuild.buildSync({
 });
 const sha = (files) => { const h = crypto.createHash('sha1'); files.sort().forEach((f) => h.update(fs.readFileSync(f))); return h.digest('hex').slice(0, 10); };
 const jsV = sha(fs.readdirSync(dist).map((f) => path.join(dist, f)));
-const cssV = sha(['app.css', 'admin.css'].map((f) => path.join(pub, 'css', f)));
+const cssV = sha(['app.css', 'admin.css', 'xmas.css'].map((f) => path.join(pub, 'css', f)));
 const page = (file, js) => {
   const p = path.join(pub, file); let s = fs.readFileSync(p, 'utf8');
   s = s.replace(/(<script type="module" src=")[^"]+(")/, '$1/js/dist/' + js + '?v=' + jsV + '$2');
-  s = s.replace(/(href="\/css\/(app|admin)\.css)(\?v=[^"]*)?"/g, '$1?v=' + cssV + '"');
+  s = s.replace(/(href="\/css\/(app|admin|xmas)\.css)(\?v=[^"]*)?"/g, '$1?v=' + cssV + '"');
   fs.writeFileSync(p, s);
 };
 page('index.html', 'app.js'); page('admin.html', 'admin.js');

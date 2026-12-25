@@ -830,6 +830,7 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
       winbackGap: (() => { if (b.winbackGap === undefined || b.winbackGap === '') return cur.winbackGap || 7; const n = Number(b.winbackGap); if (!Number.isInteger(n) || n < 2 || n > 60) throw new HttpError(400, 'Days between reminders must be from 2 to 60.'); return n; })(),
       winbackMax: (() => { if (b.winbackMax === undefined || b.winbackMax === '') return cur.winbackMax || 3; const n = Number(b.winbackMax); if (!Number.isInteger(n) || n < 1 || n > 10) throw new HttpError(400, 'Reminders in a row must be from 1 to 10.'); return n; })(),
       winbackHour: (() => { if (b.winbackHour === undefined || b.winbackHour === '') return cur.winbackHour === undefined ? 17 : cur.winbackHour; const n = Number(b.winbackHour); if (!Number.isInteger(n) || n < 6 || n > 21) throw new HttpError(400, 'Send hour must be from 6 to 21.'); return n; })(),
+      xmas: b.xmas === undefined ? cur.xmas !== false : bool(b.xmas),
       appEnforce: bool(b.appEnforce),
       appLink: (() => { const v = clean(b.appLink, 300); if (v && !isHttp(v)) throw new HttpError(400, 'The app link must start with http:// or https://.'); return v; })(),
       passPrice: wholeNaira(b.passPrice, 'semester pass price', true),

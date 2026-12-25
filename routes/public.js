@@ -73,6 +73,9 @@ module.exports = function registerPublic({ route, store, send, userOf, fileTypes
     send(res, 200, buf, { 'Content-Type': x.imageType, 'Cache-Control': 'public, max-age=2592000', 'Content-Security-Policy': 'sandbox' });
   });
 
+  // Tiny public answer: is the Christmas theme on? Read by every page, including the admin panel.
+  route('GET', '/api/xmas', {}, async (req, res) => send(res, 200, { on: (await D.loadConfig(store)).xmas !== false }, { 'Cache-Control': 'no-store' }));
+
   /* ---------- everything the site needs to draw itself ---------- */
   route('GET', '/api/state', {}, async (req, res, ctx) => {
     const [materials, quizzes, scores, events, users, notice, config, timetable, classnotes, sponsorsAll, sponsorMaster, packsAll] = await Promise.all([
