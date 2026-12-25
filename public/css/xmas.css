@@ -17,12 +17,12 @@
 .xmas .tab.on::after { content: ""; position: absolute; top: 3px; right: calc(50% - 20px); width: 10px; height: 10px; background: url("/xmas-star.png") no-repeat center / contain; }
 /* snow */
 #xm-snow { position: fixed; inset: 0; z-index: 25; overflow: hidden; pointer-events: none; }
-#xm-snow i { position: absolute; top: -12px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(96, 132, 196, .55), 0 0 4px rgba(255, 255, 255, .8); animation-name: xm-fall, xm-sway; animation-timing-function: linear, ease-in-out; animation-iteration-count: infinite; }
+#xm-snow i { position: absolute; top: -12px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(96, 132, 196, .55), 0 0 4px rgba(255, 255, 255, .8); animation-name: xm-fall, xm-sway; animation-timing-function: linear, ease-in-out; animation-iteration-count: infinite; will-change: transform; }
 /* snowflakes: the same white glow and thin blue rim as the round dots */
-#xm-snow i.xm-flake { background: none; box-shadow: none; border-radius: 0; will-change: transform; filter: drop-shadow(.7px 0 0 rgba(96, 132, 196, .75)) drop-shadow(-.7px 0 0 rgba(96, 132, 196, .75)) drop-shadow(0 .7px 0 rgba(96, 132, 196, .75)) drop-shadow(0 -.7px 0 rgba(96, 132, 196, .75)) drop-shadow(0 0 4px rgba(255, 255, 255, .9)); }
+#xm-snow i.xm-flake { background: none; box-shadow: none; border-radius: 0; }
 #xm-snow i.xm-flake svg { display: block; width: 100%; height: 100%; overflow: visible; }
-@keyframes xm-fall { from { top: -12px; } to { top: 100%; } }
-@keyframes xm-sway { 0%, 100% { margin-left: -14px; } 50% { margin-left: 14px; } }
+@keyframes xm-fall { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, calc(100vh + 24px), 0); } }
+@keyframes xm-sway { 0%, 100% { translate: -14px 0; } 50% { translate: 14px 0; } }
 .xm-nosnow #xm-snow { display: none; }
 @media (prefers-reduced-motion: reduce) { #xm-snow { display: none; } .xmas .topbar::after { animation: none; } }
 /* footer ribbon, greeting and snow switch */

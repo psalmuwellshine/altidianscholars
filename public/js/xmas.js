@@ -47,8 +47,11 @@
   function flake(k) {
     var g = '';
     for (var r = 0; r < 360; r += 60) g += '<path transform="rotate(' + r + ')" d="' + ARMS[k] + '"/>';
-    return '<svg viewBox="-52 -52 104 104" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">' + g + '</svg>';
+    // glow, blue rim and white flake are drawn as three strokes: a CSS filter had to be redrawn on every frame and made the fall jerky
+    var layer = function (c, w) { return '<g stroke="' + c + '" stroke-width="' + w + '">' + g + '</g>'; };
+    return '<svg viewBox="-52 -52 104 104" fill="none" stroke-linecap="round" stroke-linejoin="round">' + layer('rgba(255,255,255,.22)', 36) + layer('rgba(96,132,196,.6)', 20) + layer('#fff', 9) + '</svg>';
   }
+
   function snow() {
     if (document.getElementById('xm-snow')) return;
     var d = document.createElement('div'); d.id = 'xm-snow'; d.setAttribute('aria-hidden', 'true');
