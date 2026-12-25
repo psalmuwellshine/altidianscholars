@@ -810,6 +810,8 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
       heroTitle: clean(b.heroTitle, 90) || cur.heroTitle,
       heroText: clean(b.heroText, 300),
       footerText: clean(b.footerText, 120),
+      footerOn: b.footerOn === undefined ? cur.footerOn !== false : bool(b.footerOn),
+      mottoOn: b.mottoOn === undefined ? cur.mottoOn !== false : bool(b.mottoOn),
       registrationOpen: bool(b.registrationOpen),
       requireLogin: bool(b.requireLogin),
       leaderboardEnabled: bool(b.leaderboardEnabled),

@@ -501,9 +501,11 @@ const views = {
         <div class="card"><h3 style="margin-bottom:12px">Home page text</h3>
           <div class="grid2"><label class="field"><span>Site name</span><input name="siteName" maxlength="60" value="${c.siteName}"></label><label class="field"><span>Tagline</span><input name="tagline" maxlength="120" value="${c.tagline}"></label></div>
           <label class="field"><span>Motto (small italic line in the footer)</span><input name="motto" maxlength="60" value="${c.motto || ''}"></label>
+          ${tg('mottoOn', c.mottoOn !== false, 'Show the motto', 'When off, the motto is kept here but students do not see it.')}
           <label class="field"><span>Hero headline</span><input name="heroTitle" maxlength="90" value="${c.heroTitle}"></label>
           <label class="field"><span>Hero text</span><textarea name="heroText" maxlength="300">${c.heroText}</textarea></label>
-          <label class="field"><span>Footer text</span><input name="footerText" maxlength="120" value="${c.footerText}"></label></div>
+          <label class="field"><span>Footer text</span><input name="footerText" maxlength="120" value="${c.footerText}"></label>
+          ${tg('footerOn', c.footerOn !== false, 'Show the footer text', 'When off, the text is kept here but students do not see it.')}</div>
         <div class="card" style="margin-top:16px"><h3>Access and features</h3>
           ${tg('registrationOpen', c.registrationOpen, 'Allow new registrations', 'Turn off to stop new accounts being created.')}
           ${tg('requireLogin', c.requireLogin, 'Require login for quizzes', 'When off, guests can take quizzes, but scores are stored per device.')}
@@ -1180,7 +1182,7 @@ const submits = {
   },
   async 'settings-save'(form) {
     await busy(form, async () => {
-      const body = { siteName: val(form, 'siteName'), tagline: val(form, 'tagline'), motto: val(form, 'motto'), heroTitle: val(form, 'heroTitle'), heroText: val(form, 'heroText'), footerText: val(form, 'footerText'),
+      const body = { siteName: val(form, 'siteName'), tagline: val(form, 'tagline'), motto: val(form, 'motto'), heroTitle: val(form, 'heroTitle'), heroText: val(form, 'heroText'), footerText: val(form, 'footerText'), footerOn: chk(form, 'footerOn'), mottoOn: chk(form, 'mottoOn'),
         registrationOpen: chk(form, 'registrationOpen'), xmas: chk(form, 'xmas'), requireLogin: chk(form, 'requireLogin'), leaderboardEnabled: chk(form, 'leaderboardEnabled'), chatEnabled: chk(form, 'chatEnabled'), dmEnabled: chk(form, 'dmEnabled'), contribEnabled: chk(form, 'contribEnabled'), contribPoints: val(form, 'contribPoints'), maxDevices: val(form, 'maxDevices'), examBoost: chk(form, 'examBoost'), examWindow: val(form, 'examWindow'), winbackOn: chk(form, 'winbackOn'), winbackDays: val(form, 'winbackDays'), winbackGap: val(form, 'winbackGap'), winbackMax: val(form, 'winbackMax'), winbackHour: val(form, 'winbackHour'), appEnforce: chk(form, 'appEnforce'), appLink: val(form, 'appLink'), groupMax: val(form, 'groupMax'), moveOn: chk(form, 'moveOn'), paystackOn: chk(form, 'paystackOn'), moveCount: chk(form, 'moveCount'), moveEnds: val(form, 'moveEnds'), moveTitle: val(form, 'moveTitle'), moveText: val(form, 'moveText'), payBank: val(form, 'payBank'), payAccountNumber: val(form, 'payAccountNumber'), payAccountName: val(form, 'payAccountName'), payNote: val(form, 'payNote'), passPrice: val(form, 'passPrice'), passMin: val(form, 'passMin'), passEnds: val(form, 'passEnds'),
         support1Name: val(form, 'support1Name'), support1Wa: val(form, 'support1Wa'), support2Name: val(form, 'support2Name'), support2Wa: val(form, 'support2Wa'),
         links: { whatsapp: val(form, 'whatsapp'), telegram: val(form, 'telegram'), youtube: val(form, 'youtube'), instagram: val(form, 'instagram'), tiktok: val(form, 'tiktok'), facebook: val(form, 'facebook'), x: val(form, 'x'), website: val(form, 'website'), email: val(form, 'email') } };

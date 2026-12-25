@@ -565,7 +565,7 @@ button.q { text-align: left; font: inherit; color: inherit; cursor: pointer; wid
 .chan:hover { border-color: var(--brand); }
 .chan-dot { width: 38px; height: 38px; border-radius: 50%; color: #fff; display: grid; place-items: center; font: 800 16px var(--f-body); flex: none; }
 .chan-t { display: grid; flex: 1; min-width: 0; } .chan-t b { font-size: 15.5px; }
-body.has-tabs footer.foot { padding-bottom: calc(var(--tab-h) + 24px + env(safe-area-inset-bottom)); } /* keep the footer links clear of the bottom tab bar */
+body.has-tabs footer.foot { padding-bottom: calc(var(--tab-h) + 70px + env(safe-area-inset-bottom)); } /* keep the footer links clear of the bottom tab bar */
 @media (min-width: 880px) { body.has-tabs footer.foot { padding-bottom: 36px; } }
 
 /* v30: online payments */

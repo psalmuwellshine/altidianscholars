@@ -106,6 +106,8 @@ function renderChrome() {
   const shell = document.getElementById('shell');
   const cur = currentId();
   const oldView = document.getElementById('view');
+  // Each footer line is shown only when the admin has it switched on and it has some text.
+  const motto = c.mottoOn !== false ? c.motto : ''; const foot = c.footerOn !== false ? c.footerText : '';
   mount(shell, html`
     <header class="topbar"><div class="wrap in">
       <a class="brand" href="#/"><img src="/logo.png" alt=""><span class="name-wrap"><span class="name">${c.siteName}</span>${/^altidian$/i.test(c.siteName) ? html`<span class="was">formerly Exam Warriors</span>` : ''}</span></a>
@@ -119,6 +121,7 @@ function renderChrome() {
     ${S.offline && u ? html`<div class="notice info" role="status"><div class="wrap">${icon("refresh", 19)}<span>You are offline. Saved notes and your timetable still work. <a href="#/saved">Open saved notes</a></span></div></div>` : ''}
     ${S.state.notice && u ? html`<div class="notice ${S.state.notice.level}" role="status"><div class="wrap">${icon('bell', 19)}<span>${S.state.notice.text}</span></div></div>` : ''}
     <main id="view" class="wrap" tabindex="-1"></main>
+    ${motto || foot ? html`<footer class="foot"><div class="wrap in">${foot ? html`<span>${foot}</span>` : ''}${motto ? html`<span class="motto">${motto}</span>` : ''}</div></footer>` : ''}
     <button class="fab-support" data-action="support-open" type="button" aria-label="Contact support">${icon('help', 22)}<span>Support</span></button>
     ${u ? html`<nav class="tabbar" aria-label="Main">${visiblePages().map((p) => html`<a class="tab ${cur === p.id ? 'on' : ''}" href="#${p.path}">${icon(p.icon, 22)}<span>${p.label}</span></a>`)}</nav>` : ''}`);
   if (oldView) document.getElementById('view').replaceWith(oldView); // keep the page the student is on

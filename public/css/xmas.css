@@ -46,3 +46,5 @@ body.has-tabs #xm-foot { padding-bottom: calc(var(--tab-h) + 22px + env(safe-are
 /* the line of baubles hangs under the header: start every page below it */
 .xmas .adm .content { padding-top: 40px; }
 .xmas #view { margin-top: 18px; }
+/* with the festive strip below it, the footer needs no extra room of its own */
+.xmas body footer.foot, .xmas body.has-tabs footer.foot { padding-bottom: 18px; }
