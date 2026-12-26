@@ -1,3 +1,4 @@
+import { lastNote, unfinishedQuizzes } from '../core/resume.js';
 import { html, raw, icon, plural, esc, avatar, kindLabel, kindIcon, debounce } from '../core/ui.js';
 import { resourceCard, quizCard, eventTile, leaderRows, emptyState, inScope, hasPlace, placeLine, sponsorSlot } from './shared.js';
 import { todayKey } from '../core/ui.js';
@@ -78,6 +79,9 @@ function studyPlan(S, exams) {
   const due = (me.review && me.review.due) || 0;
   return { due, later: (me.review && me.review.later) || 0, tasks, weak, show: due > 0 || tasks.length > 0 || weak.length > 0 };
 }
+const resumeCard = (items) => html`<section class="sec dismissable"><div class="card plan-card">${xBtn('resume')}<div class="sec-head" style="margin:0 0 10px"><div><h2 style="font-size:1.1rem">Continue where you left off</h2></div></div>
+  ${items.map((x) => x.quiz ? html`<div class="plan-row"><span class="ico-box">${icon('quiz', 18)}</span><span class="grow"><b>${x.quiz.q.title}</b><br><span class="tiny muted">${x.quiz.q.course} · question ${x.quiz.i} of ${x.quiz.of}</span></span><a class="btn primary small" href="#/quiz/${x.quiz.q.id}?mode=${x.quiz.mode}">Resume</a></div>` : html`<div class="plan-row"><span class="ico-box">${icon('book', 18)}</span><span class="grow"><b>${x.note.title}</b><br><span class="tiny muted">${x.note.course || 'Notes'} · last opened</span></span>${x.note.fileId ? html`<button class="btn ghost small" data-action="view-file" data-id="${x.note.id}" type="button">Open</button>` : x.note.link ? html`<button class="btn ghost small" data-action="play-video" data-id="${x.note.id}" type="button">Play</button>` : x.note.note ? html`<button class="btn ghost small" data-action="read" data-id="${x.note.id}" type="button">Read</button>` : html`<a class="btn ghost small" href="#/library">Open library</a>`}</div>`)}
+</div></section>`;
 const planCard = (p) => html`<section class="sec dismissable"><div class="card plan-card">${xBtn('plan')}<div class="sec-head" style="margin:0 0 10px"><div><h2 style="font-size:1.1rem">Today’s plan</h2><p class="small muted">What to do next, worked out from your exams and the questions you missed.</p></div></div>
   ${p.due > 0 ? html`<div class="plan-row"><span class="ico-box">${icon('refresh', 18)}</span><span class="grow"><b>Review ${p.due} question${p.due === 1 ? '' : 's'} you missed</b><br><span class="tiny muted">Takes about ${Math.max(2, Math.ceil(Math.min(p.due, 10) * 0.4))} minutes</span></span><a class="btn gold small" href="#/review">Start</a></div>` : ''}
   ${p.tasks.map((t) => html`<div class="plan-row"><span class="ico-box">${icon('calendar', 18)}</span><span class="grow"><b>${t.x.course} ${t.x.kind === 'test' ? 'test' : 'exam'} ${countdown(daysTo(t.x.date))}</b><br><span class="tiny muted">${t.q ? (t.pct < 0 ? 'Start with ' + t.q.title + ' (not tried yet)' : 'Weakest here: ' + t.q.title + ' (' + t.pct + '%)') : 'No quiz for this course yet. Read your notes.'}</span></span>${t.q ? html`<a class="btn primary small" href="#/quiz/${t.q.id}">Practise</a>` : html`<a class="btn ghost small" href="#/library">Notes</a>`}</div>`)}
@@ -94,6 +98,7 @@ export async function render({ S, user, config }) {
   const best = (st.me && st.me.best) || {};
   const exams = u ? upcomingExams(st) : []; const today = u ? classesToday(st) : [];
   const plan = u && st.me ? studyPlan(S, exams) : null;
+  const resume = []; if (u) { const uq = unfinishedQuizzes(u, st.quizzes)[0]; const ln = lastNote(u, st.materials); if (uq) resume.push({ quiz: uq }); if (ln) resume.push({ note: ln.m }); }
   const counts = new Map(); pool.forEach((m) => counts.set(m.course, (counts.get(m.course) || 0) + 1));
   const chips = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([code]) => code);
   const searching = Q.trim().length >= 2;
@@ -126,6 +131,7 @@ export async function render({ S, user, config }) {
       </div>
       <div class="hero-links"><button class="linkish" data-action="channels-open" type="button">${icon('users', 16)} Our channels</button><button class="linkish" data-action="support-open" type="button">${icon('mail', 16)} Contact support</button></div>
     </section>
+    ${resume.length && !isHidden('resume') ? resumeCard(resume) : ''}
     ${sponsorSlot(S, 'home')}
     ${u ? more.qotdSlot() : ''}
     ${u && st.election ? html`<section class="sec"><a class="card election-card" href="#/election"><div><span class="chip gold">Student elections</span><h3>${st.election.title}</h3><p class="small">${st.election.count} candidate${st.election.count === 1 ? '' : 's'}${votingLine(st.election.votingDate) ? ' · ' + votingLine(st.election.votingDate) : ''}</p></div><span class="btn gold small">Meet the candidates ${icon('arrow', 16)}</span></a></section>` : ''}

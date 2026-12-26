@@ -1,14 +1,15 @@
 {
   "name": "altidian",
-  "version": "2.6.12",
+  "version": "2.6.13",
   "private": true,
   "description": "Altidian: study library, quizzes, leaderboard and student profiles by faculty, department and level",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test test/run.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": "22.x"
   },
   "dependencies": {
     "mongodb": "^6.10.0"

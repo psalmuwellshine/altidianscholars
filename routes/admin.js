@@ -827,6 +827,7 @@ module.exports = function registerAdmin({ route, store, send, push, userOf, tras
       groupMaxV: 2,
       examBoost: b.examBoost === undefined ? cur.examBoost !== false : bool(b.examBoost),
       examWindow: (() => { if (b.examWindow === undefined || b.examWindow === '') return cur.examWindow || 14; const n = Number(b.examWindow); if (!Number.isInteger(n) || n < 3 || n > 30) throw new HttpError(400, 'Exam season must start 3 to 30 days before the exam.'); return n; })(),
+      habitOn: b.habitOn === undefined ? cur.habitOn !== false : bool(b.habitOn),
       winbackOn: b.winbackOn === undefined ? cur.winbackOn !== false : bool(b.winbackOn),
       winbackDays: (() => { if (b.winbackDays === undefined || b.winbackDays === '') return cur.winbackDays || 4; const n = Number(b.winbackDays); if (!Number.isInteger(n) || n < 2 || n > 30) throw new HttpError(400, 'Days away must be from 2 to 30.'); return n; })(),
       winbackGap: (() => { if (b.winbackGap === undefined || b.winbackGap === '') return cur.winbackGap || 7; const n = Number(b.winbackGap); if (!Number.isInteger(n) || n < 2 || n > 60) throw new HttpError(400, 'Days between reminders must be from 2 to 60.'); return n; })(),

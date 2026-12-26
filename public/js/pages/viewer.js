@@ -3,6 +3,7 @@
    no right-click menu on the pages, and nothing to drag out. It stops casual saving. A website cannot stop
    screenshots or screen recording, so every paid page also carries a faint mark with the student's name and code
    (drawn into the page picture), which makes a leaked page traceable. */
+import { noteOpened } from '../core/resume.js';
 import { html, icon, toast, esc } from '../core/ui.js';
 import { celebrate } from '../core/celebrate.js';
 import { embedOf } from '../core/video.js';
@@ -210,12 +211,12 @@ function openVideo(m, emb) {
 }
 
 export const actions = {
-  'play-video'(el, ev, { S }) {
+  'play-video'(el, ev, { S, user }) {
     const m = S.state.materials.find((x) => x.id === el.dataset.id); const emb = m && !m.locked ? embedOf(m.link) : null;
-    if (emb) openVideo(m, emb);
+    if (emb) { noteOpened(user && user(), m); openVideo(m, emb); }
   },
-  'view-file'(el, ev, { S }) {
+  'view-file'(el, ev, { S, user }) {
     const m = S.state.materials.find((x) => x.id === el.dataset.id) || (S.state.campus || []).find((x) => x.id === el.dataset.id) || savedList().find((x) => x.id === el.dataset.id);
-    if (m && m.fileId && !m.locked) openViewer(m, S);
+    if (m && m.fileId && !m.locked) { noteOpened(user && user(), m); openViewer(m, S); }
   },
 };

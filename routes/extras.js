@@ -113,6 +113,32 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
   route('POST', '/api/admin/winback/run', A, async (req, res) => {
     const cfg = await D.loadConfig(store); send(res, 200, Object.assign({ ok: true }, await sendWinback(cfg, Date.now())));
   });
+  // Habit reminders: review questions due (morning, 8am Nigeria time) and a streak about to end (evening, 6pm). One each per day.
+  const HB = require('../lib/habit');
+  async function sendHabit(kind, now) {
+    const today = D.lagosDate(now); const plan = await HB.plan(store, kind, now);
+    if (!plan.length) return { sent: 0, planned: 0 };
+    const { reached } = await push.notifyEach('daily', plan);
+    for (const p of plan) { if (!reached.has(p.uid)) continue; const u = await store.get('users', p.uid); if (!u) continue; u.habitNudge = { date: today, kind }; await store.put('users', u); }
+    return { sent: reached.size, planned: plan.length };
+  }
+  async function runHabit() {
+    const cfg = await D.loadConfig(store); if (cfg.habitOn === false) return;
+    const hour = new Date(Date.now() + 3600000).getUTCHours(); const today = D.lagosDate();
+    const kind = hour >= 18 ? 'streak' : hour >= 8 ? 'rev' : ''; if (!kind) return;
+    const flag = (await store.get('settings', 'habit-run')) || { id: 'habit-run', date: today, kinds: [] };
+    if (flag.date !== today) { flag.date = today; flag.kinds = []; }
+    for (const k of ['rev', 'streak']) {
+      if (k === 'streak' && kind !== 'streak') continue;
+      if (flag.kinds.includes(k)) continue;
+      flag.kinds.push(k); await store.put('settings', flag);
+      await sendHabit(k, Date.now());
+    }
+  }
+  route('GET', '/api/admin/habit/preview', A, async (req, res) => {
+    const out = {}; for (const k of ['rev', 'streak']) { const p = await HB.plan(store, k, Date.now()); out[k] = { count: p.length, sample: p.slice(0, 3).map((x) => ({ name: x.name, title: x.title, body: x.body })) }; }
+    send(res, 200, out);
+  });
   // Exam season: an evening nudge each day while a paper is inside the window, plus a morning one in the last 3 days.
   const ES = require('../lib/examseason');
   async function sendExamSeason(cfg, now, slot) {
@@ -149,7 +175,7 @@ module.exports = function registerExtras({ route, store, send, userOf, push, sta
   route('POST', '/api/admin/exam-season/run', A, async (req, res, ctx) => {
     const cfg = await D.loadConfig(store); const slot = (ctx.body && ctx.body.slot) === 'am' ? 'am' : 'pm'; send(res, 200, Object.assign({ ok: true }, await sendExamSeason(cfg, Date.now(), slot)));
   });
-  const tick = () => runScheduled().then(runDaily).then(runExamSeason).then(runWinback).catch((e) => console.error('schedule:', e.message));
+  const tick = () => runScheduled().then(runDaily).then(runExamSeason).then(runHabit).then(runWinback).catch((e) => console.error('schedule:', e.message));
   if (!process.env.NO_REMINDERS) { setTimeout(tick, 10000).unref(); setInterval(tick, 60 * 1000).unref(); }
   route('POST', '/api/admin/schedule/run', A, async (req, res) => { await runScheduled(); await runDaily(); send(res, 200, { ok: true }); });
 
