@@ -64,3 +64,10 @@ body.has-tabs #xm-heap { bottom: calc(var(--tab-h) + env(safe-area-inset-bottom)
 .xmas .adm .content { padding-top: 40px; }
 .xmas #view { margin-top: 18px; }
 
+
+/* snow switch in the top bar */
+.xm-snowicon { color: var(--brand-ink, #1c3a8a); }
+.xm-snowicon .xm-slash { position: absolute; inset: 0; margin: auto; display: none; }
+.xm-snowicon { position: relative; }
+.xm-snowicon.off { opacity: .6; }
+.xm-snowicon.off .xm-slash { display: block; }

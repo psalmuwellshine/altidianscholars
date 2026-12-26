@@ -977,3 +977,7 @@ body.viewing .modal-back, body.viewing .call { z-index: 360; }
 @keyframes cele-burst { 0% { opacity: 1; transform: translate(0, 0) rotate(0); } 70% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--x), calc(var(--y) + 160px)) rotate(var(--r)); } }
 .cele.calm .cele-card, .cele.calm { animation: none; }
 @media (prefers-reduced-motion: reduce) { .cele-card, .cele i { animation: none !important; } }
+
+/* question of the day: the close button sits in the card's top row; faint and inert until the question is answered */
+.qotd-x { position: static; flex: none; margin: -4px -6px -4px 0; }
+.qotd-x:disabled { opacity: .3; cursor: not-allowed; pointer-events: none; }

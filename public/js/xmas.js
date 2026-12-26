@@ -29,6 +29,7 @@
         if (m.type === 'attributes') { if (m.target.tagName === 'IMG') swapImg(m.target, true); continue; }
         for (var j = 0; j < m.addedNodes.length; j++) {
           var n = m.addedNodes[j]; if (n.nodeType !== 1) continue;
+          if (n.matches && (n.matches('.top-end') || n.querySelector('.top-end'))) snowBtn();
           if (n.tagName === 'IMG') swapImg(n, true); else if (n.getElementsByTagName) { var im = n.getElementsByTagName('img'); for (var k = 0; k < im.length; k++) swapImg(im[k], true); }
         }
       }
@@ -100,7 +101,19 @@
   document.addEventListener('contextmenu', function (e) { if (document.querySelector('#xm-snow i.xm-held')) e.preventDefault(); });
 
   function snowOn() { return get(SNOW) !== 'off'; }
-  function applySnow() { root.classList.toggle('xm-nosnow', !snowOn()); }
+  /* the snow switch: a snowflake button in the top bar, beside the light/dark button */
+  var SNOWICON = '<svg viewBox="-24 -24 48 48" width="20" height="20" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" aria-hidden="true"><path d="M0-19V19M-16.5-9.5L16.5 9.5M-16.5 9.5L16.5-9.5M-5-15L0-10L5-15M-5 15L0 10L5 15M-16-2.5L-9-4.5L-9 4.5M16-2.5L9-4.5L9 4.5"/></svg><svg class="xm-slash" viewBox="-24 -24 48 48" width="20" height="20" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" aria-hidden="true"><path d="M-19 19L19-19"/></svg>';
+  function snowBtn() {
+    if (isAdmin || !on) return;
+    var end = document.querySelector('.top-end'); if (!end || end.querySelector('.xm-snowicon')) return;
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'icon-btn xm-snowicon'; b.innerHTML = SNOWICON;
+    b.addEventListener('click', function () { put(SNOW, snowOn() ? 'off' : 'on'); applySnow(); });
+    var theme = end.querySelector('[data-action="theme"]'); end.insertBefore(b, theme || end.firstChild); applySnow();
+  }
+  function applySnow() {
+    var s = snowOn(); root.classList.toggle('xm-nosnow', !s);
+    var b = document.querySelectorAll('.xm-snowicon'); for (var i = 0; i < b.length; i++) { b[i].classList.toggle('off', !s); b[i].setAttribute('aria-pressed', s ? 'true' : 'false'); b[i].setAttribute('aria-label', s ? 'Turn the falling snow off' : 'Turn the falling snow on'); b[i].title = s ? 'Snow: on' : 'Snow: off'; }
+  }
 
   /* the snow heap: a thin drift on the ground. It shows only when the student has scrolled to the end of a page
      (and always on the login, register and forgot-password pages, which have nothing to scroll). It never takes a tap. */
@@ -148,8 +161,8 @@
   function set(v, quiet) {
     v = !!v; put(KEY, v ? '1' : '0');
     if (v === on && quiet) return; on = v; root.classList.toggle('xmas', v);
-    if (v) { var ready = function () { snow(); applySnow(); heap(); swapAll(true); watch(); }; if (document.body) ready(); else document.addEventListener('DOMContentLoaded', ready); }
-    else { unwatch(); if (document.body) { swapAll(false); var s = document.getElementById('xm-snow'); if (s) s.remove(); var p = document.querySelector('.xm-pop-back'); if (p) p.remove(); var hp = document.getElementById('xm-heap'); if (hp) hp.remove(); } else icons(false); }
+    if (v) { var ready = function () { snow(); applySnow(); heap(); swapAll(true); watch(); snowBtn(); }; if (document.body) ready(); else document.addEventListener('DOMContentLoaded', ready); }
+    else { unwatch(); if (document.body) { swapAll(false); var s = document.getElementById('xm-snow'); if (s) s.remove(); var p = document.querySelector('.xm-pop-back'); if (p) p.remove(); var sb = document.querySelectorAll('.xm-snowicon'); for (var q = 0; q < sb.length; q++) sb[q].remove(); var hp = document.getElementById('xm-heap'); if (hp) hp.remove(); } else icons(false); }
   }
   window.Xmas = { set: function (v) { set(v); if (v) later(); }, snow: function () { return snowOn(); } };
 

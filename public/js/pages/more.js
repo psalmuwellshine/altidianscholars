@@ -42,10 +42,16 @@ export const bookmarks = {
 /* ---------- question of the day ---------- */
 export const qotdSlot = () => html`<div id="qotd" style="margin-top:16px"></div>`;
 const L = ['A', 'B', 'C', 'D'];
+const qotdDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' });
+const qotdClosed = () => { try { return localStorage.getItem('alt-qotd-closed') === qotdDay(); } catch (e) { return false; } };
 function qotdHtml(q) {
-  if (q.none) return html``;
+  if (q.none || (q.answered && qotdClosed())) return html``;
   const streak = q.streak ? html`<span class="chip gold">${icon('star', 13)} ${q.streak}-day streak</span>` : '';
-  const head = html`<div class="row between wrap-r"><span class="tag-lite">${icon('quiz', 16)} Question of the day</span>${streak}</div><p class="tiny muted" style="margin-top:4px">${q.course} · ${q.title}</p>`;
+  // The close button is there from the start but asleep (faint, does nothing) until the question is answered.
+  const closeBtn = q.answered
+    ? html`<button class="x-close qotd-x" data-action="qotd-close" type="button" aria-label="Close the question of the day until tomorrow" title="Close until tomorrow">${icon('x', 16)}</button>`
+    : html`<button class="x-close qotd-x" type="button" disabled aria-disabled="true" aria-label="Answer the question to close this card" title="Answer the question first">${icon('x', 16)}</button>`;
+  const head = html`<div class="row between wrap-r"><span class="tag-lite">${icon('quiz', 16)} Question of the day</span><span class="row gap-s">${streak}${closeBtn}</span></div><p class="tiny muted" style="margin-top:4px">${q.course} · ${q.title}</p>`;
   if (q.answered) return html`<div class="card qotd">${head}<h3 class="q-text" style="margin:10px 0">${q.q}</h3>
     <div class="opts">${q.o.map((o, i) => html`<div class="opt ${i === q.a ? 'right' : i === q.picked ? 'wrong' : ''}"><span class="l">${i === q.a ? icon('check', 18) : i === q.picked ? icon('x', 18) : L[i]}</span><span>${o}</span></div>`)}</div>
     ${q.e ? html`<div class="expl"><b>Why: </b>${q.e}</div>` : ''}<p class="small muted" style="margin-top:10px">${q.correct ? 'Correct! +' + q.points + ' points.' : 'Not this time.'} Come back tomorrow to keep your streak${q.best > 1 ? ' (best: ' + q.best + ' days)' : ''}.</p></div>`;
@@ -200,6 +206,10 @@ export const actions = {
   },
   async 'mark-remove'(el, ev, { renderView }) { const { t, id, i } = el.dataset; try { await api('POST', '/api/marks/remove', { t, id, i: i === '' ? undefined : Number(i) }); renderView(); } catch (e) { toast(e.message, 'bad'); } },
   async 'mark-note'(el) { const { t, id, i } = el.dataset; try { await api('POST', '/api/marks', { t, id, i: i === '' ? undefined : Number(i), note: el.value }); toast('Note saved.'); await prime(true); } catch (e) { toast(e.message, 'bad'); } },
+  'qotd-close'(el) {
+    try { localStorage.setItem('alt-qotd-closed', qotdDay()); } catch (e) { /* storage blocked: it closes for this view only */ }
+    const box = document.getElementById('qotd'); if (box) box.innerHTML = '';
+  },
   async 'qotd-pick'(el) {
     const btns = document.querySelectorAll('#qotd .opt'); btns.forEach((b) => { b.disabled = true; });
     try { const r = await api('POST', '/api/qotd', { pick: Number(el.dataset.i) }); await hydrateQotd(); if (r && r.correct && STREAK_MILESTONES.includes(r.streak)) celebrate({ kind: 'streak', title: r.streak + '-day streak!', text: 'You have answered the question of the day ' + r.streak + ' days running.' }); } catch (e) { btns.forEach((b) => { b.disabled = false; }); toast(e.message, 'bad'); }
