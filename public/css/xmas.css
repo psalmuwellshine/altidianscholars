@@ -31,13 +31,21 @@
 @keyframes xm-sway { 0%, 100% { translate: -14px 0; } 50% { translate: 14px 0; } }
 .xm-nosnow #xm-snow { display: none; }
 @media (prefers-reduced-motion: reduce) { #xm-snow { display: none; } .xmas .topbar::after { animation: none; } }
-/* footer ribbon, greeting and snow switch */
-#xm-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 18px; margin-top: 28px; padding: 16px 16px 20px; border-top: 3px solid transparent; border-image: repeating-linear-gradient(135deg, var(--xm-red) 0 12px, #fff 12px 24px, var(--xm-green) 24px 36px, #fff 36px 48px) 3; color: var(--xm-red); font-weight: 700; font-size: 14.5px; text-align: center; }
-body.has-tabs #xm-foot { padding-bottom: calc(var(--tab-h) + 22px + env(safe-area-inset-bottom)); }
-@media (min-width: 880px) { body.has-tabs #xm-foot { padding-bottom: 22px; } }
-@media (max-width: 600px) { #xm-foot { flex-direction: column; align-items: flex-start; gap: 8px; padding-left: 16px; text-align: left; } }
-.xm-snowbtn { font: 600 12.5px var(--f-body); border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
-.xm-snowbtn:hover { color: var(--ink); }
+/* snow heap: sits on top of the tab bar (or the screen edge when there are no tabs); fades in at the end of a page */
+#xm-heap { position: fixed; left: 0; right: 0; bottom: 0; height: 36px; z-index: 24; pointer-events: none; opacity: 0; transform: translateY(10px); transition: opacity .45s ease, transform .45s ease; }
+#xm-heap.on { opacity: 1; transform: none; }
+#xm-heap svg { display: block; overflow: visible; }
+body.has-tabs #xm-heap { bottom: calc(var(--tab-h) + env(safe-area-inset-bottom)); }
+@media (min-width: 880px) { body.has-tabs #xm-heap { bottom: 0; } }
+.xm-nosnow #xm-heap { display: none; }
+@media (prefers-reduced-motion: reduce) { #xm-heap { transition: none; transform: none; } }
+/* room under the last content so the heap never covers it, with a small gap */
+.xmas body.has-tabs main { padding-bottom: calc(var(--tab-h) + 14px + env(safe-area-inset-bottom)); }
+@media (min-width: 880px) { .xmas body.has-tabs main { padding-bottom: 28px; } }
+.xmas body.has-tabs main:has(+ footer.foot) { padding-bottom: 20px; }
+.xmas body.has-tabs main:has(.chat) { padding-bottom: calc(var(--tab-h) + 12px + env(safe-area-inset-bottom)); }
+.xmas body.has-tabs footer.foot { padding-bottom: calc(var(--tab-h) + 44px + env(safe-area-inset-bottom)); }
+@media (min-width: 880px) { .xmas body.has-tabs footer.foot { padding-bottom: 36px; } }
 /* greeting pop-up */
 .xm-pop-back { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; padding: 18px; background: rgba(8, 18, 40, .62); animation: xm-fade .25s ease both; }
 .xm-pop-back.out { opacity: 0; transition: opacity .25s; }
@@ -55,5 +63,4 @@ body.has-tabs #xm-foot { padding-bottom: calc(var(--tab-h) + 22px + env(safe-are
 /* the line of baubles hangs under the header: start every page below it */
 .xmas .adm .content { padding-top: 40px; }
 .xmas #view { margin-top: 18px; }
-/* with the festive strip below it, the footer needs no extra room of its own */
-.xmas body footer.foot, .xmas body.has-tabs footer.foot { padding-bottom: 18px; }
+

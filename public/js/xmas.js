@@ -100,12 +100,31 @@
   document.addEventListener('contextmenu', function (e) { if (document.querySelector('#xm-snow i.xm-held')) e.preventDefault(); });
 
   function snowOn() { return get(SNOW) !== 'off'; }
-  function applySnow() { root.classList.toggle('xm-nosnow', !snowOn()); var b = document.querySelectorAll('.xm-snowbtn'); for (var i = 0; i < b.length; i++) b[i].textContent = snowOn() ? 'Snow: on' : 'Snow: off'; }
-  function snowButton() {
-    if (isAdmin || document.getElementById('xm-foot')) return;
-    var f = document.createElement('div'); f.id = 'xm-foot'; f.innerHTML = '<span>Merry Christmas from Altidian</span><button type="button" class="xm-snowbtn" aria-label="Turn the falling snow on or off"></button>';
-    f.querySelector('button').addEventListener('click', function () { put(SNOW, snowOn() ? 'off' : 'on'); applySnow(); });
-    document.body.appendChild(f); applySnow();
+  function applySnow() { root.classList.toggle('xm-nosnow', !snowOn()); }
+
+  /* the snow heap: a thin drift on the ground. It shows only when the student has scrolled to the end of a page
+     (and always on the login, register and forgot-password pages, which have nothing to scroll). It never takes a tap. */
+  function heap() {
+    if (isAdmin || document.getElementById('xm-heap')) return;
+    var h = 36, w = 390, pts = [];
+    for (var x = 0; x <= w; x += 6) { var t = x / w; pts.push(x + ',' + (h - (h * 0.42 + h * 0.58 * (Math.sin(t * 6.6 + 0.7) * 0.5 + 0.5)) * (0.78 + 0.22 * Math.sin(t * 23))).toFixed(1)); }
+    var d = document.createElement('div'); d.id = 'xm-heap'; d.setAttribute('aria-hidden', 'true');
+    d.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" width="100%" height="' + h + '"><defs><linearGradient id="xm-hg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#dfe9ff"/></linearGradient></defs>'
+      + '<polygon points="0,' + (h + 1) + ' ' + pts.join(' ') + ' ' + w + ',' + (h + 1) + '" fill="url(#xm-hg)" stroke="rgba(96,132,196,.55)" stroke-width="1"/></svg>';
+    document.body.appendChild(d);
+    var queued = false;
+    function update() {
+      queued = false;
+      var auth = /^#\/(login|register|forgot)(\?|$)/.test(location.hash);
+      var el = document.scrollingElement || document.documentElement;
+      var atEnd = (window.innerHeight + (window.pageYOffset || el.scrollTop)) >= el.scrollHeight - 8;
+      var busy = /^#\/(chat|ask|quiz\/|group\/)/.test(location.hash); // screens with a box to type in or a quiz to answer
+      d.classList.toggle('on', !busy && (auth || atEnd));
+    }
+    function ask() { if (!queued) { queued = true; setTimeout(update, 60); } }
+    window.addEventListener('scroll', ask, { passive: true }); window.addEventListener('resize', ask); window.addEventListener('hashchange', ask);
+    if (window.ResizeObserver) new ResizeObserver(ask).observe(document.body);
+    d._xm = ask; update();
   }
 
   /* the one-time greeting */
@@ -129,8 +148,8 @@
   function set(v, quiet) {
     v = !!v; put(KEY, v ? '1' : '0');
     if (v === on && quiet) return; on = v; root.classList.toggle('xmas', v);
-    if (v) { var ready = function () { snow(); applySnow(); swapAll(true); watch(); snowButton(); }; if (document.body) ready(); else document.addEventListener('DOMContentLoaded', ready); }
-    else { unwatch(); if (document.body) { swapAll(false); var s = document.getElementById('xm-snow'); if (s) s.remove(); var p = document.querySelector('.xm-pop-back'); if (p) p.remove(); var fo = document.getElementById('xm-foot'); if (fo) fo.remove(); } else icons(false); }
+    if (v) { var ready = function () { snow(); applySnow(); heap(); swapAll(true); watch(); }; if (document.body) ready(); else document.addEventListener('DOMContentLoaded', ready); }
+    else { unwatch(); if (document.body) { swapAll(false); var s = document.getElementById('xm-snow'); if (s) s.remove(); var p = document.querySelector('.xm-pop-back'); if (p) p.remove(); var hp = document.getElementById('xm-heap'); if (hp) hp.remove(); } else icons(false); }
   }
   window.Xmas = { set: function (v) { set(v); if (v) later(); }, snow: function () { return snowOn(); } };
 

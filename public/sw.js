@@ -1,7 +1,7 @@
 /* Altidian service worker: installs the app, keeps it opening on a poor connection,
    serves study files a student saved for offline reading, and shows push notifications.
    Pages are always fetched fresh when online. Account and quiz data (/api) is never saved. */
-const CACHE = 'altidian-shell-v72';
+const CACHE = 'altidian-shell-v73';
 const OFFLINE = 'altidian-offline-v1'; // files saved by students; managed by the page, never wiped here
 const SHELL = ['/', '/logo.png', '/logo-full.png', '/js/splash.js', '/js/fonts.js', '/icon-192.png', '/js/xmas.js', '/logo-xmas.png', '/logo-full-xmas.png', '/xmas-garland.png', '/xmas-star.png'];
 
